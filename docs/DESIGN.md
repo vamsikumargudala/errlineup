@@ -60,7 +60,7 @@ Uses `ast` only and never imports or runs your code.
 | `twin` | One statement, two or more different causes | yes |
 | `withheld` | The condition compares a value the message never mentions | with `--strict` |
 
-Two sites have the same cause when their nearest condition is the same text (R11). `withheld` only looks at comparisons where the value can't be known from the condition: `<`, `>`, `!=`, `not in`, `not isinstance`. It never suggests a name that looks like a secret (R7).
+Two sites have the same cause when their nearest condition is the same text and they either say the same thing (R11) or sit in the same function, such as a log call followed by a raise. `withheld` only looks at comparisons where the value can't be known from the condition: `<`, `>`, `!=`, `not in`, `not isinstance`. It never suggests a name that looks like a secret (R7).
 
 ## Lineup
 
@@ -102,5 +102,5 @@ Standard library HTTP server with one static page, no build step and no external
 ## Constraints
 
 - No runtime dependencies. It reads your source, so there should be little to audit.
-- Python 3.10 or newer.
+- Python 3.11 or newer. 3.10 is past its end of life.
 - Nothing leaves the machine by default.
