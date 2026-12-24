@@ -94,7 +94,7 @@ Decoys were ranked by their own messages as well as their cards, so editing one 
 ### R16. The type gave vague messages away
 A blind trial (see [FIELD_TEST.md](FIELD_TEST.md)) replaced real messages with "invalid input". The reader still found the right cause 54% of the time when the type was a built-in, because an `ImportError` next to three cards that import nothing solves itself.
 
-**Change:** decoys of the same type come first. In a fresh blind sample, vague messages fell to 29%, close to the 25% that guessing gives, while 95% of the real messages were still identified.
+**Change:** decoys of the same type come first. In two fresh blind samples, vague messages with a built-in type fell from 54% to 36%, while 39 of 40 real messages were still identified. Guessing gives 25%.
 
 ## Checked and kept
 
@@ -107,5 +107,5 @@ The data says otherwise. The sample has 36 cases where differently named functio
 
 - **Prompt injection.** Scanned code could contain text aimed at the model. The model can only return a letter, so the worst case is a wrong score. No tool is called and nothing is executed.
 - **Path conditions are approximate.** The scanner reads the enclosing `if`, `except`, `match` and early exits. It does not evaluate the program.
-- **About 1 in 20 vague messages can pass by luck.** The README says so.
+- **Vague messages can pass.** A witness that guesses passes 1 in 20. A strong reader passes more, because it can judge what is plausible: 16 of 44 in the [field test](FIELD_TEST.md). An earlier version of this page only gave the first number, which was misleading.
 - **Python only.** Other languages need another scanner. The lineup itself doesn't care.

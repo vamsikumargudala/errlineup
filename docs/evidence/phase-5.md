@@ -2,9 +2,9 @@
 
 Written by `scripts/gate.py`. Don't edit by hand.
 
-- Result: gate open, 450 tests passed, 0 failed, 0 skipped
-- Tests: 289 unit, 144 integration, 17 end-to-end
-- Time: 45.5s on Python 3.13.18, Linux
+- Result: gate open, 758 tests passed, 0 failed, 0 skipped
+- Tests: 527 unit, 213 integration, 18 end-to-end
+- Time: 73.7s on Python 3.13.18, Linux
 
 | Item | Proven by |
 | --- | --- |
