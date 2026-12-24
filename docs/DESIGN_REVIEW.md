@@ -1,0 +1,73 @@
+# Design review
+
+Reviewer: Claude, reviewing its own draft 1. Date: 24 December 2026.
+
+To keep a self-review honest, claims were checked against real code where possible. The sample is 19 installed packages from PyPI (requests, click, flask, httpx, fastapi, starlette, urllib3, werkzeug, jinja2, pydantic, rich, typer, uvicorn, marshmallow, celery, langgraph, langchain-core, boto3, botocore) with 3,615 `raise` statements.
+
+Outcome: **draft 1 rejected**. Ten changes are required, listed as R1 to R10. One suspected problem (R11) turned out to be wrong and the draft's rule stays.
+
+## Changes required
+
+### R1. Guessing passes too often
+Two right answers out of three is a pass in the draft. With four suspects, pure guessing passes 15.6% of messages. A model that always answers "A" also passes 15.6%, measured over 200,000 simulated messages, because shuffles are random.
+
+**Change:** ask four rounds and rotate the suspects so each one stands in each position exactly once. A model that always gives the same letter then scores exactly 1 of 4, never more. The pass mark becomes 3 of 4, which a guesser reaches 5.1% of the time.
+
+### R2. A weak model would blame good messages
+Small local models are often bad at this task. The draft would report their confusion as if your messages were at fault. This is the most serious flaw, because the tool would look as if it worked.
+
+**Change:** qualify the model first. It gets 12 control lineups whose messages are clear, and must get 9 right. A guesser manages that 0.04% of the time, and a reader who is right 90% of the time passes 97% of the time. A model that fails is refused, and no verdicts are given.
+
+### R3. The prompt leaks what a real reader wouldn't have
+The draft shows `invalid port {port}`. The variable name is a hint that nobody sees in production.
+
+**Change:** show `invalid port <value>`. The prompt also never contains file names, line numbers or the message of any other suspect.
+
+### R4. "Not sure" hides information
+With an opt-out, a cautious model fails messages it could have identified, and we lose the most useful output, which is what the message was confused with.
+
+**Change:** forced choice. The report names the suspect picked most often by mistake.
+
+### R5. A fifth of messages would be missed
+762 of 3,615 raises (21%) pass a variable, as in `msg = "..."; raise ValueError(msg)`. Ruff's EM101 rule tells people to write it this way.
+
+**Change:** the scanner follows simple assignments, `+=`, module constants, and messages defined inside the project's own exception classes. If a message still can't be worked out, it is counted as "not judged" and never blamed.
+
+### R6. Errors that never reach a reader
+Some raises are caught by a `try` in the same function (13 in the sample). Others are protocol signals such as `StopIteration`, or `NotImplementedError` in abstract methods.
+
+**Change:** skip them. Also skip `logger.exception(...)` and `exc_info=True`, because those print the traceback and the reader isn't blind.
+
+### R7. Advice that leaks secrets
+`withheld` tells people to put a tested value into the message. For `if token != expected`, that advice would write credentials to logs.
+
+**Change:** names that look sensitive are never suggested.
+
+### R8. AI opinion mixed with proof
+The draft exits with code 1 when the AI fails a message. A model's opinion shouldn't break a build by default, and `withheld` is advice rather than proof.
+
+**Change:** only `silent` and `twin` fail the build by default. `--strict` opts in to the rest. Reports keep "proven" and "AI verdict" apart.
+
+### R9. Source code leaving the machine
+The model URL is configurable, so a typo or a copied config could send your code's conditions to a remote host.
+
+**Change:** refuse any host that isn't this machine unless `--allow-remote` is passed. Hosts on a private Docker network count as remote too, so the compose file passes the flag explicitly.
+
+### R10. The dashboard is a web server on localhost
+Any website open in your browser can send requests to localhost. Messages from scanned code are shown on the page, so a hostile string could become script.
+
+**Change:** bind to 127.0.0.1, check the `Host` header (stops DNS rebinding), check `Origin` on writes, cap the body size, send a strict Content-Security-Policy, and insert all scanned text with `textContent`.
+
+## Checked and kept
+
+### R11. "Same message, same condition" counts as one cause
+The worry was that this rule would excuse the worst offenders, such as `if not ok: raise RuntimeError("failed")` in five functions.
+
+The data says otherwise. The sample has 36 cases where differently named functions share both message and condition. All 36 were read, and every one is the same guard repeated on purpose, for example `if self.closed: raise ValueError("I/O operation on closed file")`. Flagging those would be noise. A vague "failed" is still caught by the lineup, where it competes with the other errors in the project.
+
+## Accepted limits
+
+- **Prompt injection.** Scanned code could contain text aimed at the model. The model can only return a letter, so the worst case is a wrong score. No tool is called and nothing is executed.
+- **Path conditions are approximate.** The scanner reads the enclosing `if`, `except`, `match` and early exits. It does not evaluate the program.
+- **About 1 in 20 vague messages can pass by luck.** The README says so.
+- **Python only.** Other languages need another scanner. The lineup itself doesn't care.

@@ -1,6 +1,6 @@
-# errlineup design (draft 1)
+# errlineup design (version 2)
 
-Status: draft, not reviewed yet.
+Status: approved after [review](DESIGN_REVIEW.md). Changes from draft 1 are tagged R1 to R10.
 
 ## Problem
 
@@ -12,30 +12,95 @@ Treat the message as a witness statement and the places that could have raised i
 
 The reader is a local AI model, or you.
 
-## Parts
+## Flow
 
-1. **Scanner.** Reads Python source with `ast`. For each `raise` it records the message and the condition that leads to it.
-2. **Provable findings.** No AI needed:
-   - `silent`: the error has no message.
-   - `twin`: the same message is raised for different conditions. Two errors with the same condition text count as the same cause.
-   - `withheld`: the condition tests a value that the message never mentions.
-3. **Lineup.** For each message, pick the three most similar other errors as decoys and ask the model which of the four caused it. Three rounds, shuffled at random. The model may answer "not sure". Two right answers out of three is a pass.
-4. **AI.** One HTTP call to Ollama per question. The reply is a letter.
-5. **Dashboard.** A local web page with the results, plus a page where you play the lineup yourself.
-6. **Storage.** SQLite, so unchanged questions aren't asked twice.
+```
+source files
+    |  scanner.py      finds every error, its message and its trigger
+    v
+  sites  ----------->  findings.py    silent, twin, withheld  (proven or advice, no AI)
+    |
+    |  lineup.py       truth + 3 most confusable others, 4 rotations
+    v
+ questions --------->  witness.py     Ollama, OpenAI-compatible, or word matching
+    |                      ^
+    |  trial.py            |  controls.py: 12 questions the model must pass first
+    v
+ verdicts  --------->  store.py (SQLite cache and history)
+    |
+    v
+ report.py, cli.py, web/
+```
 
-## What the model sees
+## Terms
 
-The message with its placeholders, for example `invalid port {port}`, and four cards such as "In `Server.bind`, when `port > 65535`".
+| Term | Meaning |
+| --- | --- |
+| Site | One place that raises or logs an error |
+| Statement | What a reader sees: `ValueError: invalid port <value>` |
+| Card | What the lineup shows for a suspect: ``In `Server.bind`, when `port > 65535` `` |
+| Cause | The nearest condition that leads to the error |
+| Witness | Whoever picks a suspect |
 
-## Interfaces
+## Scanner
 
-- `errlineup scan PATH`: provable findings, exit code 1 if there are any.
-- `errlineup lineup PATH --model NAME`: runs the AI lineup, exit code 1 if any message fails.
-- `errlineup serve PATH`: the dashboard.
+Uses `ast` only and never imports or runs your code.
 
-## Principles
+**Messages.** Literals, f-strings, `%`, `.format()`, `+`, `msg = ...` before the raise, `+=`, module constants, `detail=`/`message=` keywords, and messages set inside the project's own exception classes (R5). Values become `<value>` (R3). A message with no fixed words and only a built-in type is "dynamic": it is counted and not judged.
+
+**Conditions.** Enclosing `if`/`elif`/`else`, `while`, `match`, `except`, `for ... else`, and `assert`. If there are none, earlier exits in the function are used: "none of these was true: ...".
+
+**Skipped (R6).** Bare re-raise, errors caught in the same function, `NotImplementedError` and iteration or exit signals, built-ins raised without a message inside dunder methods, `logger.exception`, test files, and lines marked `# errlineup: ignore`.
+
+## Findings without AI
+
+| Code | Meaning | Fails the build |
+| --- | --- | --- |
+| `silent` | Built-in exception or log call with no message | yes |
+| `twin` | One statement, two or more different causes | yes |
+| `withheld` | The condition compares a value the message never mentions | with `--strict` |
+
+Two sites have the same cause when their nearest condition is the same text (R11). `withheld` only looks at comparisons where the value can't be known from the condition: `<`, `>`, `!=`, `not in`, `not isinstance`. It never suggests a name that looks like a secret (R7).
+
+## Lineup
+
+- Four suspects: the true site and the three other sites whose words are closest to the message. Sites with the same cause are never used as decoys.
+- Four rounds. The order is fixed by the site's fingerprint and rotated once per round, so every suspect stands in every position exactly once (R1).
+- Forced choice (R4). Pass mark 3 of 4.
+- Twins and silent errors are already proven, so no question is asked about them.
+- Fewer than four distinct causes in a project means no lineup. It is reported as "not judged".
+
+## Witnesses
+
+A witness is anything with a name and a `pick(question) -> letter` method.
+
+| Witness | How |
+| --- | --- |
+| `ollama` (default) | `POST /api/chat` with a JSON schema that only allows A to D, temperature 0, fixed seed |
+| `openai` | `POST /v1/chat/completions`, for llama.cpp, LM Studio, vLLM and similar |
+| `words` | Word overlap, no AI. A rough stand-in when no model is available |
+
+All of them must pass the same 12 control lineups first (R2). Non-local hosts are refused without `--allow-remote` (R9).
+
+An answer is cached under a hash of the prompt version, the witness identity (with the model digest for Ollama) and the full question. Editing one message only re-asks the lineups it appears in.
+
+## Commands
+
+| Command | Purpose | Exit codes |
+| --- | --- | --- |
+| `errlineup scan` | Findings without AI | 0 clean, 1 findings, 2 usage or file problem |
+| `errlineup lineup` | AI verdicts | as above, plus 3 when the model isn't qualified or can't be reached |
+| `errlineup show FILE:LINE` | The exact question the model gets | 0 or 2 |
+| `errlineup serve` | Dashboard and playable lineup | 0 or 2 |
+
+`--baseline` accepts today's findings so only new ones fail.
+
+## Dashboard
+
+Standard library HTTP server with one static page, no build step and no external assets. It has two views: results, and a lineup you play yourself, which gives a human score to compare with the model's. Security rules are in R10.
+
+## Constraints
 
 - No runtime dependencies. It reads your source, so there should be little to audit.
-- Everything runs on your machine.
-- Python only in the first version.
+- Python 3.10 or newer.
+- Nothing leaves the machine by default.
