@@ -58,7 +58,10 @@ def describe(test: ast.expr, holds: bool, *, weak: bool = False) -> Condition:
 
 def code(node: ast.AST, limit: int = 120) -> str:
     """Source text in backticks, on one line."""
-    text = " ".join(ast.unparse(node).split())
+    try:
+        text = " ".join(ast.unparse(node).split())
+    except ValueError:
+        return "`…`"  # it contains an integer too large for Python to print
     if len(text) > limit:
         text = text[: limit - 1].rstrip() + "…"
     return f"`{text}`"

@@ -11,7 +11,7 @@ import re
 import warnings
 from bisect import bisect_left
 from collections import Counter
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -32,7 +32,7 @@ QUIET_WITHOUT_TEXT = {"SystemExit", "EOFError", "Exit", "Abort"}
 ORDINARY_DUNDERS = {"__init__", "__new__", "__call__", "__enter__", "__exit__", "__aenter__", "__aexit__",
                     "__post_init__"}
 LOG_LEVELS = {"error", "critical", "fatal"}
-LOGGER_NAME = re.compile(r"^_*(log|logger|logging)$", re.I)
+LOGGER_NAME = re.compile(r"(?:^|_)log(?:ging)?$|logger$", re.I)
 TEXT_KEYWORDS = ("detail", "message", "msg", "reason", "description", "error", "title", "text")
 TEXT_ATTRIBUTES = ("message", "detail", "default_detail", "default_message", "msg", "description")
 INTERESTING = re.compile(r"\b(?:raise|assert|error|critical|fatal)\b")
@@ -107,7 +107,13 @@ def scan(root: str | Path, *, exclude: Sequence[str] = (), logs: bool = True) ->
     result = ScanResult()
     classes: dict[str, list[_Class]] = {}
     walkers: list[_Walker] = []
-    for path in _python_files(base, exclude):
+
+    def closed(exc: OSError) -> None:
+        folder = Path(exc.filename or base)
+        shown = folder.relative_to(base).as_posix() if folder.is_relative_to(base) else str(folder)
+        result.problems.append(Problem(shown, 1, f"can't open the folder: {exc.strerror}"))
+
+    for path in _python_files(base, exclude, closed):
         name = path.name if base.is_file() else path.relative_to(base).as_posix()
         result.files += 1
         try:
@@ -115,7 +121,7 @@ def scan(root: str | Path, *, exclude: Sequence[str] = (), logs: bool = True) ->
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 tree = ast.parse(source)
-            walker = _Walker(name, source.decode("utf-8", "replace").splitlines(), tree, classes, logs)
+            walker = _Walker(name, _lines(source), tree, classes, logs)
             walkers.append(walker)
             walker.walk(tree)
         except SyntaxError as exc:
@@ -134,11 +140,16 @@ def scan(root: str | Path, *, exclude: Sequence[str] = (), logs: bool = True) ->
     return result
 
 
-def _python_files(base: Path, exclude: Sequence[str]) -> Iterator[Path]:
+def _lines(source: bytes) -> list[str]:
+    """Lines as Python counts them. `str.splitlines` also splits at page breaks and other odd characters."""
+    return source.replace(b"\r\n", b"\n").replace(b"\r", b"\n").decode("utf-8", "replace").split("\n")
+
+
+def _python_files(base: Path, exclude: Sequence[str], closed: Callable[[OSError], None]) -> Iterator[Path]:
     if base.is_file():
         yield base
         return
-    for folder, subfolders, files in os.walk(base):
+    for folder, subfolders, files in os.walk(base, onerror=closed):
         here = Path(folder)
         relative = here.relative_to(base)
         subfolders[:] = sorted(
@@ -150,12 +161,15 @@ def _python_files(base: Path, exclude: Sequence[str]) -> Iterator[Path]:
         )
         for file in sorted(files):
             is_test = file.startswith("test_") or file.endswith("_test.py") or file == "conftest.py"
-            if file.endswith(".py") and not is_test and not _excluded((relative / file).as_posix(), exclude):
+            if (file.endswith(".py") and not is_test and not _excluded((relative / file).as_posix(), exclude)
+                    and (here / file).is_file()):  # not a pipe, and not a link to nowhere
                 yield here / file
 
 
 def _excluded(path: str, patterns: Sequence[str]) -> bool:
-    return any(fnmatch.fnmatch(path, p.rstrip("/")) or path.startswith(p.rstrip("/") + "/") for p in patterns)
+    """A pattern with a slash is matched from the top. Without one, it matches a name at any depth."""
+    name = path.rsplit("/", 1)[-1]
+    return any(fnmatch.fnmatch(path if "/" in p else name, p) for p in (p.rstrip("/") for p in patterns))
 
 
 def _module_constants(tree: ast.Module, changed: set[str]) -> Env:
@@ -221,6 +235,8 @@ class _Walker:
         self.sites: list[Site] = []
         self.raises: list[tuple[ast.Raise, _Place, Env]] = []
         self.modules: set[str] = set()
+        self.shared: set[str] = set()
+        """Names some inner function changes with `nonlocal`. Their value is anyone's guess."""
         self.ignored = {n for n, line in enumerate(lines, 1) if IGNORE_COMMENT.search(line)}
         self.interesting = [n for n, line in enumerate(lines, 1) if INTERESTING.search(line)]
 
@@ -231,6 +247,8 @@ class _Walker:
                 found.append(node)
             elif isinstance(node, ast.Global):
                 changed.update(node.names)
+            elif isinstance(node, ast.Nonlocal):
+                self.shared.update(node.names)
             elif isinstance(node, ast.Import):
                 self.modules.update((a.asname or a.name).split(".")[0] for a in node.names)
         self.constants = _module_constants(tree, changed)
@@ -269,6 +287,7 @@ class _Walker:
         return None if ended else place
 
     def statement(self, node: ast.stmt, place: _Place, env: Env) -> _Place | None:
+        self.rebind(node, env)
         match node:
             case ast.FunctionDef() | ast.AsyncFunctionDef():
                 self.function(node, place)
@@ -286,8 +305,6 @@ class _Walker:
             case ast.Try() | ast.TryStar():
                 return self.try_(node, place, env)
             case ast.With() | ast.AsyncWith():
-                for name in _bound_names([i.optional_vars for i in node.items if i.optional_vars]):
-                    env.pop(name, None)
                 after = self.block(node.body, place, env)
                 hides = any(exception_name(getattr(i.context_expr, "func", i.context_expr)) in
                             ("suppress", "raises") for i in node.items)
@@ -361,8 +378,12 @@ class _Walker:
         ended = place.when(
             Condition(lambda: f"the loop over {code(node.iter)} ended without a result", weak=True))
         if node.orelse:
-            after = self.block(node.orelse, ended, env)
-            return place if _has_break(node.body) else after
+            breaks = _has_break(node.body)
+            # After a break the else part never ran, so nothing it sets is certain.
+            after = self.block(node.orelse, ended, dict(env) if breaks else env)
+            if breaks:
+                self.forget(node, env)
+            return place if breaks else after
         return ended if _has_return(node.body) and not _has_break(node.body) else place
 
     def try_(self, node: ast.Try | ast.TryStar, place: _Place, env: Env) -> _Place | None:
@@ -413,10 +434,14 @@ class _Walker:
 
     def assign(self, node: ast.Assign | ast.AnnAssign | ast.AugAssign, env: Env) -> None:
         name, value = _simple_assignment(node)
+        if name in self.shared:
+            env.pop(name, None)
+            return
         if name and value is not None:
             env[name] = render(value, env)
             return
-        if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
+        if (isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name)
+                and node.target.id not in self.shared):
             before = env.get(node.target.id)
             added = render(node.value, env)
             if before and isinstance(node.op, ast.Add) and (before.is_str or added.is_str):
@@ -425,6 +450,22 @@ class _Walker:
                 return
         for bound in _bound_names([node]):
             env.pop(bound, None)
+
+    def rebind(self, node: ast.stmt, env: Env) -> None:
+        """Forget variables that change inside an expression, as `if (m := find()):` does."""
+        match node:
+            case ast.If() | ast.Assert():
+                parts: list[ast.AST] = [node.test]
+            case ast.With() | ast.AsyncWith():
+                parts = list(node.items)
+            case ast.Match():
+                parts = [node.subject]
+            case ast.Expr() | ast.Assign() | ast.AnnAssign() | ast.AugAssign() if node.value:
+                parts = [node.value]
+            case _:
+                return
+        for name in _bound_names(parts):
+            env.pop(name, None)
 
     def forget(self, node: ast.stmt, env: Env) -> None:
         """Drop variables this statement may change an unknown number of times."""
@@ -436,7 +477,7 @@ class _Walker:
     def raise_(self, node: ast.Raise, place: _Place, env: Env) -> None:
         exc = node.exc
         while (isinstance(exc, ast.Call) and isinstance(exc.func, ast.Attribute)
-               and exc.func.attr in ("with_traceback", "with_suppress_context")):
+               and exc.func.attr == "with_traceback"):
             exc = exc.func.value
         if exc is None:
             return
@@ -514,12 +555,22 @@ class _Walker:
                 above = self.class_message(parent, call, env, depth + 1, attributes)
                 if above is not None:
                     return above
-        if call is None or not (call.args or call.keywords):
+        if not (call and (call.args or call.keywords)) and self.has_unknown_parent(name):
             for attribute in TEXT_ATTRIBUTES:
                 text = inner.get(f"self.{attribute}")
                 if text and text.is_str and text.text:
                     return text
         return None
+
+    def has_unknown_parent(self, name: str, depth: int = 0) -> bool:
+        """True when the class comes from a library, whose error handler may show `detail` and the like.
+
+        Python itself never shows such attributes.
+        """
+        info = self.find_class(name)
+        if info is None or depth > 5:
+            return _builtin_exception(name) is None
+        return any(self.has_unknown_parent(p, depth + 1) for p in info.parents)
 
     def find_class(self, name: str) -> _Class | None:
         found = self.classes.get(name, [])
@@ -532,11 +583,12 @@ class _Walker:
         func = call.func
         if not self.logs or not isinstance(func, ast.Attribute) or func.attr not in LOG_LEVELS:
             return
-        receiver = (dotted(func.value) or "").rsplit(".", 1)[-1]
-        if not LOGGER_NAME.match(receiver):
+        made = isinstance(func.value, ast.Call) and exception_name(func.value.func) == "getLogger"
+        if not made and not LOGGER_NAME.search(exception_name(func.value)):
             return
         for k in call.keywords:
-            if k.arg == "exc_info" and not (isinstance(k.value, ast.Constant) and not k.value.value):
+            off = isinstance(k.value, ast.Constant) and not k.value.value
+            if k.arg in ("exc_info", "stack_info") and not off:
                 return
         text: Text | None = None
         if call.args:

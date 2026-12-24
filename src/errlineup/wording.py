@@ -9,6 +9,8 @@ from .models import VALUE
 
 _WORD = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
 
+_OPERATOR = re.compile(r"[<>]=?|[=!]=|\b(?:is not|not in|is|in|not)\b")
+
 _FILLER = set(
     "a an and are as at be been but by can cannot could did do does for from had has have if in into is it "
     "its may must no none not of on only or should so than that the their then there these this to too true "
@@ -46,9 +48,13 @@ def names_the_cause(message: str, condition: str) -> bool:
 
 
 def similarity(a: str, b: str) -> float:
-    """Shared words over all words, from 0 to 1. Two texts without words count as equal only if identical."""
-    x, y = words(a), words(b)
+    """How alike two conditions are, from 0 to 1. `n > limit` and `n < limit` share words but not meaning."""
+    x, y = words(a) | _operators(a), words(b) | _operators(b)
     return len(x & y) / len(x | y) if x | y else float(a == b)
+
+
+def _operators(condition: str) -> frozenset[str]:
+    return frozenset(_OPERATOR.findall(condition))
 
 
 def _alike(a: str, b: str) -> bool:

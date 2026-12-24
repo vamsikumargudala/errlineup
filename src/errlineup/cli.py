@@ -16,7 +16,7 @@ from .lineup import LETTERS, LineupMaker
 from .store import Store, StoreError
 from .trial import run
 from .web.server import Dashboard, DashboardError
-from .witness import OllamaWitness, OpenAIWitness, Witness, WitnessError
+from .witness import OllamaWitness, OpenAIWitness, Witness, WitnessError, is_local
 
 OK, FINDINGS, PROBLEM, NO_WITNESS = 0, 1, 2, 3
 DEFAULT_DB = ".errlineup/results.db"
@@ -31,16 +31,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         code: int = args.run(args)
         sys.stdout.flush()
         return code
-    except (config.ConfigError, report.BaselineError, StoreError, DashboardError, FileNotFoundError) as exc:
-        return _fail(str(exc), PROBLEM)
     except WitnessError as exc:
         return _fail(str(exc), NO_WITNESS)
     except KeyboardInterrupt:
-        return _fail("stopped. Answers so far are saved, so the next run continues from here", 130)
+        saved = ". Answers so far are saved, so the next run continues from here"
+        return _fail("stopped" + (saved if args.run is _lineup else ""), 130)
     except BrokenPipeError:
         # Someone closed the pipe, as `| head` does. Python would complain again when it exits.
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return OK
+    except (config.ConfigError, report.BaselineError, StoreError, DashboardError, OSError) as exc:
+        return _fail(str(exc), PROBLEM)
 
 
 def _fail(message: str, code: int) -> int:
@@ -85,7 +86,7 @@ def _parser() -> argparse.ArgumentParser:
     lineup.add_argument("--url", help="address of the model server")
     lineup.add_argument("--allow-remote", action="store_true",
                         help="allow a server that isn't this machine. Parts of your code are sent to it")
-    lineup.add_argument("--timeout", type=float, default=120, metavar="SECONDS", help="per question")
+    lineup.add_argument("--timeout", type=_seconds, default=120, metavar="SECONDS", help="per question")
     lineup.add_argument("--limit", type=_positive, metavar="N", help="judge only the first N messages")
     lineup.add_argument("--details", action="store_true", help="list the messages that weren't judged")
     lineup.set_defaults(run=_lineup)
@@ -108,7 +109,14 @@ def _parser() -> argparse.ArgumentParser:
 def _positive(text: str) -> int:
     value = int(text)
     if value < 1:
-        raise argparse.ArgumentTypeError("must be 1 or more")
+        raise argparse.ArgumentTypeError(f"must be 1 or more, got {value}")
+    return value
+
+
+def _seconds(text: str) -> float:
+    value = float(text)
+    if not 0 < value < 86400:
+        raise argparse.ArgumentTypeError(f"must be more than 0 and less than a day, got {text}")
     return value
 
 
@@ -221,6 +229,9 @@ def _serve(args: argparse.Namespace) -> int:
         dashboard = Dashboard(analysis, store, rescan=lambda: analyse(args.path, exclude=exclude, logs=logs),
                               host=args.host, port=args.port, allowed_hosts=args.allow_host)
         print(f"Dashboard: {dashboard.url}\nPress Ctrl+C to stop.", flush=True)
+        if not is_local(f"http://{args.host}"):
+            print("Anyone who can reach this machine can open it and read parts of your code.",
+                  file=sys.stderr)
         with contextlib.suppress(KeyboardInterrupt):
             dashboard.serve_forever()
         dashboard.close()

@@ -58,7 +58,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "C4", "RUF", "S", "PTH", "RET"]
 ignore = ["RUF001", "RUF002", "RUF003", "SIM905"]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["E501", "S101", "S603", "S607", "S310", "S104", "S105", "S106", "S108"]
+"tests/**" = ["E501", "S101", "S603", "S607", "S310", "S104", "S105", "S106", "S108", "S311"]
 "scripts/**" = ["S603", "S607", "S101"]
 
 [tool.mypy]

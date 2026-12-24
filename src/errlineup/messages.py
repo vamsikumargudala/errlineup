@@ -33,9 +33,11 @@ class Text:
 Env = dict[str, Text]
 
 _TRANSLATE = {"_", "_l", "N_", "gettext", "gettext_lazy", "lazy_gettext", "ugettext", "dedent", "cleandoc"}
-_KEEPS_WORDS = {"strip", "lstrip", "rstrip", "lower", "upper", "title", "capitalize"}
+_TRIMS = {"strip", "lstrip", "rstrip"}
+_CASES = {"lower", "upper", "title", "capitalize"}
 _PERCENT = re.compile(
-    r"%(?:\((?P<name>[^)]*)\))?[#0\- +]*(?:\*|\d+)?(?:\.(?:\*|\d+))?[hlL]?(?P<kind>[diouxXeEfFgGcrsa%])"
+    r"%(?:\((?P<name>[^)]*)\))?(?P<shape>[#0\- +]*(?:\*|\d+)?(?:\.(?:\*|\d+))?)[hlL]?"
+    r"(?P<kind>[diouxXeEfFgGcrsa%])"
 )
 
 
@@ -45,7 +47,10 @@ def render(node: ast.expr, env: Mapping[str, Text]) -> Text:
         case ast.Constant(value=str() as text):
             return Text(text, is_str=True)
         case ast.Constant(value=int() | float() | None as value):
-            return Text(str(value))
+            try:
+                return Text(str(value))
+            except ValueError:
+                return Text(VALUE)  # Python refuses to print integers beyond a few thousand digits
         case ast.Name() | ast.Attribute():
             return env.get(dotted(node) or "", _hole(node))
         case ast.JoinedStr(values=values):
@@ -84,9 +89,12 @@ def percent(template: Text, args: ast.expr | list[ast.expr], env: Mapping[str, T
     def fill(m: re.Match[str]) -> str:
         if m["kind"] == "%":
             return "%"
-        if m["name"] is not None:
-            return _inline(named.get(m["name"]))
-        return _inline(queue.pop(0) if queue else None)
+        value = named.get(m["name"]) if m["name"] is not None else queue.pop(0) if queue else None
+        if m["shape"] or m["kind"] not in "sdr":
+            return VALUE  # rounding and padding would change the text
+        if m["kind"] == "r" and value is not None and value.is_str:
+            return repr(value.text) if value.known else VALUE
+        return _inline(value)
 
     return Text(_PERCENT.sub(fill, template.text), _unique([*template.names, *names]), is_str=True)
 
@@ -164,9 +172,9 @@ def _call(node: ast.Call, env: Mapping[str, Text]) -> Text:
     if isinstance(func, ast.Attribute):
         base = render(func.value, env)
         if base.is_str:
-            if name in _KEEPS_WORDS:
-                return base
-            if name == "format":
+            if name in _TRIMS | _CASES:
+                return _edited(base, name, node, env)
+            if name in ("format", "format_map"):
                 return _format(base, node, env)
             if name == "join" and len(args) == 1 and isinstance(args[0], ast.List | ast.Tuple):
                 pieces = [render(e, env) for e in args[0].elts]
@@ -174,6 +182,16 @@ def _call(node: ast.Call, env: Mapping[str, Text]) -> Text:
                             _unique(n for p in pieces for n in p.names), is_str=True)
             return Text(VALUE, _unique(names_in(node)), is_str=True)
     return _hole(node)
+
+
+def _edited(base: Text, method: str, node: ast.Call, env: Mapping[str, Text]) -> Text:
+    """Apply a string method such as `.upper()` where the result is certain."""
+    args = [render(a, env) for a in node.args]
+    if base.known and all(a.known and a.is_str for a in args):
+        return Text(getattr(base.text, method)(*(a.text for a in args)), is_str=True)
+    if method in _TRIMS and not args:
+        return Text(getattr(base.text, method)(), base.names, is_str=True)
+    return Text(VALUE, _unique([*base.names, *names_in(node)]), is_str=True)
 
 
 def _format(template: Text, node: ast.Call, env: Mapping[str, Text]) -> Text:

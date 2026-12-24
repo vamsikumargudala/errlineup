@@ -12,19 +12,19 @@ from typing import Any
 SCHEMA_VERSION = 1
 
 _SCHEMA = """
-CREATE TABLE answers (
+CREATE TABLE IF NOT EXISTS answers (
     key TEXT PRIMARY KEY,
     witness TEXT NOT NULL,
     letter TEXT,
     created_at REAL NOT NULL
 );
-CREATE TABLE runs (
+CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     root TEXT NOT NULL,
     created_at REAL NOT NULL,
     payload TEXT NOT NULL
 );
-CREATE TABLE plays (
+CREATE TABLE IF NOT EXISTS plays (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     fingerprint TEXT NOT NULL,
     correct INTEGER NOT NULL,
@@ -46,10 +46,12 @@ class Store:
             _prepare_folder(Path(self.path).parent)
         self._lock = threading.Lock()
         try:
-            self._db = sqlite3.connect(self.path, check_same_thread=False, isolation_level=None)
+            self._db = sqlite3.connect(self.path, timeout=30, check_same_thread=False, isolation_level=None)
             version = self._db.execute("PRAGMA user_version").fetchone()[0]
             if version == 0:
-                self._db.executescript(f"BEGIN; {_SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;")
+                # IMMEDIATE and IF NOT EXISTS, because another errlineup may be doing the same right now.
+                self._db.executescript(
+                    f"BEGIN IMMEDIATE; {_SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;")
         except sqlite3.Error as exc:
             raise StoreError(f"can't open the results database {self.path}: {exc}") from exc
         if version > SCHEMA_VERSION:

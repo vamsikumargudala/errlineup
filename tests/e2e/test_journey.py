@@ -98,7 +98,9 @@ def test_an_unqualified_model_is_explained_in_the_browser(installed, project, se
 def test_taking_the_stand(installed, project, serve, page):
     with FakeAI(everything(project)) as ai:
         installed.run("lineup", "shop", "--model", "tiny", "--url", ai.url, cwd=project, code=1)
-    cards = {s.statement: s.card.replace("`", "") for s in scan(project / "shop").sites}
+    cards: dict[str, list[str]] = {}
+    for s in scan(project / "shop").sites:
+        cards.setdefault(s.statement, []).append(s.card.replace("`", ""))
     page.goto(serve("shop", cwd=project))
     page.get_by_role("link", name="Take the stand").click()
 
@@ -107,7 +109,7 @@ def test_taking_the_stand(installed, project, serve, page):
         expect(boards).to_have_count(4)
         statement = page.get_by_role("heading", level=1).inner_text()
         texts = [" ".join(b.inner_text().split()) for b in boards.all()]
-        truth = next(i for i, t in enumerate(texts) if cards[statement] in t)
+        truth = next(i for i, t in enumerate(texts) if any(card in t for card in cards[statement]))
         pick = truth if n != 2 else (truth + 1) % 4
         if n % 2:
             page.keyboard.press("abcd"[pick])

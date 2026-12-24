@@ -72,7 +72,9 @@ def _twins(sites: Sequence[Site]) -> list[Finding]:
     found = []
     for group in groups.values():
         checks = list(dict.fromkeys(s.trigger for s in group))
-        unexplained = [c for c in checks if not names_the_cause(group[0].statement, c)]
+        # The name of a built-in type says nothing: `KeyError` isn't about a variable called `key`.
+        said = group[0].message or "" if group[0].builtin else group[0].statement
+        unexplained = [c for c in checks if not names_the_cause(said, c)]
         if _unrelated(unexplained) > 1:
             detail = f"{len(checks)} different checks show this exact text, and it names none of them."
             found.append(Finding("twin", tuple(group), detail, "Say in each message which check failed."))

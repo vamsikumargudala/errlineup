@@ -6,10 +6,10 @@ from helpers import only, sites_in
 m = pytest.mark.milestone
 
 
-def raised(tmp_path, body, before="", **files):
-    """Statement of the single error in a function with this body."""
+def raised(tmp_path, body, before="", kind="def", **files):
+    """The single error in a function with this body."""
     lines = "\n".join("    " + line for line in body.strip("\n").splitlines())
-    return only(sites_in(tmp_path, main=f"{before}\ndef work(port, name, items, e=None):\n{lines}\n", **files))
+    return only(sites_in(tmp_path, main=f"{before}\n{kind} work(port, name, items, e=None):\n{lines}\n", **files))
 
 
 # Messages
@@ -43,6 +43,16 @@ def raised(tmp_path, body, before="", **files):
         ('raise HTTPException(status.HTTP_409_CONFLICT, "Taken")', "HTTPException: 409: Taken"),
         ('raise HTTPException(HTTPStatus.GONE)', "HTTPException: 410"),
         ('raise PydanticError("bad_port", "port is out of range")', "PydanticError: port is out of range"),
+        ('raise ValueError("at most %05.1f" % LIMIT)', "ValueError: at most <value>"),
+        ('raise ValueError(ngettext("one port", "many ports", port))', "ValueError: many ports"),
+        ('raise ValueError("bad port".replace("port", name))', "ValueError: <value>"),
+        ('raise ValueError(" bad {} ".format(port).strip())', "ValueError: bad <value>"),
+        ('raise ValueError("bad {port}".format_map(name))', "ValueError: bad <value>"),
+        ('raise ValueError("bad { brace".format(port))', "ValueError: bad { brace"),
+        ('raise ValueError(f"no {[i for i in items]}")', "ValueError: no <value>"),
+        ('raise ValueError(msg := "bad port")', "ValueError: bad port"),
+        ('raise (ValueError if port else TypeError)("bad port")', "Error: bad port"),
+        ('raise ValueError("a") if port else TypeError("b")', "Error: <value>"),
     ],
 )
 def test_message_forms(tmp_path, body, expected):
@@ -87,6 +97,14 @@ raise ValueError(msg)
 
 
 @m("P2.1")
+@pytest.mark.parametrize("change", ["msg = [name][0]", "msg, x = name, 1", "msg += name", "del msg\nmsg = go()",
+                                    "import msg", "for msg in items:\n    pass"])
+def test_a_message_that_changes_later_is_not_the_old_one(tmp_path, change):
+    site = raised(tmp_path, f'msg = "old"\n{change}\nraise ValueError(msg)')
+    assert site.statement != "ValueError: old"
+
+
+@m("P2.1")
 def test_a_parameter_hides_a_module_constant_of_the_same_name(tmp_path):
     assert raised(tmp_path, "raise ValueError(name)", 'name = "constant"').dynamic
 
@@ -115,7 +133,7 @@ def test_a_constant_assigned_twice_or_changed_with_global_is_not_trusted(tmp_pat
          "E(name)", "E: no <value>"),
         ('class E(Exception):\n def __init__(self, sku):\n  self.sku = sku\n def __str__(self):\n'
          '  return f"no {self.sku} left"', 'E("tea")', "E: no tea left"),
-        ('class E(Exception):\n default_detail = "try later"', "E()", "E: try later"),
+        ('class E(APIException):\n default_detail = "try later"', "E()", "E: try later"),
         ('class B(Exception):\n def __init__(self, text):\n  super().__init__("shop: " + text)\nclass E(B):\n pass',
          'E("closed")', "E: shop: closed"),
         ('class B(Exception):\n def __init__(self, *, detail):\n  super().__init__(detail)\nclass E(B):\n'
@@ -123,6 +141,10 @@ def test_a_constant_assigned_twice_or_changed_with_global_is_not_trusted(tmp_pat
         ('class B(Exception):\n fmt = "unspecified"\n def __init__(self, **kw):\n'
          '  super().__init__(self.fmt.format(**kw))\nclass E(B):\n fmt = "no region {name}"',
          "E(name=name)", "E: no region <value>"),
+        ('class E(Exception):\n def __init__(self, *, sku="tea"):\n  super().__init__(f"no {sku}")', "E()", "E: no tea"),
+        ('class E(Exception):\n def __init__(self, a, b):\n  super().__init__(b)', "E(*items)", "E: <value>"),
+        ("class E(Exception):\n def __init__(self):\n  super().__init__()", "E()", "E"),
+        ("class E(Exception):\n def __str__(self):\n  self.show()", "E()", "E: <value>"),
         ("class E(Exception):\n pass", "E()", "E"),
     ],
 )
@@ -183,10 +205,23 @@ def test_two_classes_with_one_name_are_not_mixed_up(tmp_path):
         ('match name:\n case ["go", x] if x:\n  raise V("m")', "`name` matches `['go', x]` and `x`"),
         ('assert port > 0, "m"', "`port <= 0`"),
         ('with open(name) as f:\n if not f:\n  return\n raise V("m")', "`f`"),
+        ('try:\n with open(name) as f:\n  go(f)\nexcept OSError:\n raise V("m")', "`open(name)` raised `OSError`"),
+        ('try:\n if port:\n  go()\nexcept OSError:\n raise V("m")', "`OSError` was raised"),
+        ('try:\n await go(port)\nexcept:\n raise V("m")', "`go(port)` raised an error"),
+        ('try:\n go()\nexcept OSError:\n return\nelse:\n if port:\n  raise V("m")', "`port`"),
+        ('match name:\n case {"a": 1, **rest}:\n  raise V("m")', "`name` matches `{'a': 1, **rest}`"),
+        ('while True:\n if port:\n  raise V("m")', "`port`"),
+        ('for i in items:\n for j in i:\n  pass\n else:\n  break\nraise V("m")', None),
+        ('if port:\n return 1\nelse:\n return 2\nraise V("m")', None),
+        ('while True:\n go()\nraise V("m")', None),
+        ('try:\n return 1\nfinally:\n return 2\nraise V("m")', None),
+        ('try:\n return 1\nexcept OSError:\n return 2\nraise V("m")', None),
+        ('match name:\n case "a":\n  return 1\n case "b":\n  go()\nraise V("m")', None),
     ],
 )
 def test_conditions(tmp_path, body, when):
-    assert raised(tmp_path, body).card == f"In `work`, when {when}"
+    site = raised(tmp_path, body, kind="async def" if "await" in body else "def")
+    assert site.card == (f"In `work`, when {when}" if when else "In `work`, with no condition")
 
 
 @m("P2.3")

@@ -6,7 +6,14 @@ const view = document.getElementById("view");
 let results = null;
 let question = null;
 let chosenHeight = null;
+let visit = 0;
 const seen = new Set();
+
+// A reply may arrive after the person has moved on. Then it must not replace what they are looking at.
+function stillHere() {
+  const then = visit;
+  return () => then === visit;
+}
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -193,13 +200,14 @@ function renderResults() {
 }
 
 async function rescan(event) {
+  const here = stillHere();
   event.target.disabled = true;
   event.target.textContent = "Reading the code";
   try {
     results = await call("/api/rescan", {});
-    renderResults();
+    if (here()) renderResults();
   } catch (error) {
-    trouble(error, open);
+    if (here()) trouble(error, open);
   }
 }
 
@@ -248,20 +256,24 @@ function renderStand(outcome) {
 
 async function choose(letter) {
   if (!question || question.done) return;
+  const here = stillHere();
   question.done = true;
   try {
     const outcome = await call("/api/answer", { id: question.id, choice: letter });
     seen.add(outcome.message);
     results.you = outcome.you;
-    renderStand({ ...outcome, choice: letter });
+    if (here()) renderStand({ ...outcome, choice: letter });
   } catch (error) {
-    trouble(error, nextQuestion);
+    if (here()) trouble(error, nextQuestion);
   }
 }
 
 async function nextQuestion() {
+  const here = stillHere();
   try {
-    question = await call(`/api/lineup?seen=${encodeURIComponent([...seen].join(","))}`);
+    const fresh = await call(`/api/lineup?seen=${encodeURIComponent([...seen].join(","))}`);
+    if (!here()) return;
+    question = fresh;
     if (question.id === null) {
       question = null;
       show(el("div", { class: "wall" }, el("h1", {}, "Not enough errors for a lineup"),
@@ -272,7 +284,7 @@ async function nextQuestion() {
     if (question.left <= 1) seen.clear();
     renderStand(null);
   } catch (error) {
-    trouble(error, nextQuestion);
+    if (here()) trouble(error, nextQuestion);
   }
 }
 
@@ -285,17 +297,21 @@ document.addEventListener("keydown", (event) => {
 // Start
 
 async function open() {
+  visit += 1;
+  const here = stillHere();
   const stand = location.hash === "#stand";
   document.getElementById("to-results").toggleAttribute("aria-current", !stand);
   document.getElementById("to-stand").toggleAttribute("aria-current", stand);
   try {
-    results = await call("/api/results");
+    const fresh = await call("/api/results");
+    if (!here()) return;
+    results = fresh;
     document.getElementById("project").textContent = results.project;
     document.title = `${results.project} · errlineup`;
     if (stand) await nextQuestion();
     else renderResults();
   } catch (error) {
-    trouble(error, open);
+    if (here()) trouble(error, open);
   }
 }
 
