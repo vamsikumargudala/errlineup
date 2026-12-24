@@ -81,7 +81,7 @@ def _parser() -> argparse.ArgumentParser:
 
     lineup = commands.add_parser("lineup", parents=[project, output, database],
                                  help="ask a local model which messages can be understood")
-    lineup.add_argument("--model", help="model name, such as qwen3:4b")
+    lineup.add_argument("--model", help="model name, such as gemma4:12b")
     lineup.add_argument("--api", choices=config.APIS, help="how to talk to the model (default: ollama)")
     lineup.add_argument("--url", help="address of the model server")
     lineup.add_argument("--allow-remote", action="store_true",
@@ -184,7 +184,7 @@ def _lineup(args: argparse.Namespace) -> int:
 def _witness(args: argparse.Namespace, settings: config.Config) -> Witness:
     model = args.model or settings.model
     if not model:
-        raise WitnessError("which model? Pass --model, for example --model qwen3:4b")
+        raise WitnessError("which model? Pass --model, for example --model gemma4:12b")
     kind = OllamaWitness if (args.api or settings.api) == "ollama" else OpenAIWitness
     url = args.url or settings.url or kind.DEFAULT_URL
     return kind(model, url, allow_remote=args.allow_remote, timeout=args.timeout)

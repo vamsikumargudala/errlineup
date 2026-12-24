@@ -9,7 +9,7 @@ import urllib.request
 import pytest
 
 from errlineup.analysis import analyse
-from errlineup.controls import questions
+from errlineup.controls import CONTROL_PASS_MARK, questions
 from errlineup.lineup import LETTERS, build
 from errlineup.witness import OllamaWitness, OpenAIWitness
 
@@ -59,7 +59,7 @@ def test_the_whole_program_against_a_real_model(installed, project, model):
     else:
         assert done.returncode == 3
         assert trial["verdicts"] == []
-        assert trial["controls"]["correct"] < 9
+        assert trial["controls"]["correct"] < CONTROL_PASS_MARK
     again = json.loads(installed.run(*args, cwd=project).stdout)["trial"]
     assert again["asked"] == 0
     assert again["verdicts"] == trial["verdicts"]

@@ -91,7 +91,7 @@ def test_an_unqualified_model_is_explained_in_the_browser(installed, project, se
         installed.run("lineup", "shop", "--model", "toy", "--url", ai.url, cwd=project, code=3)
     page.goto(serve("shop", cwd=project))
     expect(page.get_by_role("heading", level=1)).to_have_text("toy can't judge these messages")
-    expect(page.get_by_text("It solved 3 of 12 control lineups and needs 9.")).to_be_visible()
+    expect(page.get_by_text("It solved 6 of 24 control lineups and needs 21.")).to_be_visible()
 
 
 @m("P5.3")

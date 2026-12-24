@@ -131,7 +131,7 @@ def test_paths_are_what_you_would_type(shop, monkeypatch):
 @m("P4.3")
 def test_the_lineup_report_shows_both_causes(shop):
     text = report.lineup_text(judged(shop, wrong_about("unsupported")), strict=False, details=False)
-    assert "scripted solved 12 of 12 control lineups, needs 9." in text
+    assert "scripted solved 24 of 24 control lineups, needs 21." in text
     block = next(b for b in text.split("\n\n") if "unsupported currency" in b).splitlines()
     assert block[1] == "  picked right 0 of 4 times"
     assert block[2] == "  real cause  In `charge`, when `receipt.currency not in ('INR', 'USD')`"
@@ -166,7 +166,7 @@ def test_the_baseline_keeps_other_scripts_readable(tmp_path):
 @m("P4.3")
 def test_an_unqualified_model_is_explained(shop):
     text = report.lineup_text(judged(shop, lambda q: "A"), strict=False, details=False)
-    assert text.startswith("scripted solved 3 of 12 control lineups, needs 9.")
+    assert text.startswith("scripted solved 6 of 24 control lineups, needs 21.")
     assert "Try a larger model" in text
 
 

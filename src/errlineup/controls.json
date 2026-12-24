@@ -1,0 +1,242 @@
+[
+ {
+  "statement": "ValueError: verify_webhook's now must be a datetime with a time zone, such as datetime.now(timezone.utc), not <value>",
+  "cards": [
+   "In `_secrets`, when `not secrets or not all((isinstance(one, str) and one for one in secrets))`",
+   "In `_seconds`, when `not isinstance(now, dt.datetime) or now.utcoffset() is None`",
+   "In `_max_retries`, when `not isinstance(max_retries, int) or isinstance(max_retries, bool) or max_retries < 0`",
+   "In `_tolerance`, when `isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)) or (not math.isfinite(tolerance)) or (tolerance…`"
+  ],
+  "answer": "B"
+ },
+ {
+  "statement": "ValueError: scope 'countries' needs at least one country",
+  "cards": [
+   "In `_Location._check_scope_fields`, when `self.scope == 'geography' and (not self.label)`",
+   "In `_Location._check_scope_fields`, when `self.scope != 'countries' and self.countries`",
+   "In `_Location._check_scope_fields`, when `len(set(self.countries)) != len(self.countries)`",
+   "In `_Location._check_scope_fields`, when `self.scope == 'countries' and (not self.countries)`"
+  ],
+  "answer": "D"
+ },
+ {
+  "statement": "ValueError: cannot group plan usage by <value>; choose from <value>",
+  "cards": [
+   "In `usage`, when `by not in GROUPS`",
+   "In `plan_usage`, when `by not in GROUPS`",
+   "In `gate`, when `len(other) != len(candidate) or not other`",
+   "In `paired_difference`, when `b < 0 or c < 0 or b + c > n`"
+  ],
+  "answer": "B"
+ },
+ {
+  "statement": "ValueError: Expected 5D stacked donor array `[M, L, H, D, D]`, got shape <value>",
+  "cards": [
+   "In `StackedMoEExpertStreamer.__init__`, when `Wf.shape != (self.out_dim, self.in_dim)`",
+   "In `_stack_fir_lags`, when `start_idx < k_fir - 1`",
+   "In `gram_schmidt_orthogonalize_authors_abtt_np`, when `donors.ndim != 5`",
+   "In `StackedMoEExpertStreamer.__init__`, when `not experts_f32`"
+  ],
+  "answer": "C"
+ },
+ {
+  "statement": "ValueError: vendor must be 'medio' or 'sonus', got <value>",
+  "cards": [
+   "In `create_shard_writer`, when `output_format != 'csv'` and `output_format != 'parquet'`",
+   "In `generate_part`, when `vendor not in ('medio', 'sonus')`",
+   "In `RateTable.load_csv`, when `missing`",
+   "In `RoutingTable.load_csv`, when `missing`"
+  ],
+  "answer": "B"
+ },
+ {
+  "statement": "AttributeError: <value> instances are immutable; cannot set <value>",
+  "cards": [
+   "In `AgentDefinition.__setattr__`, with no condition",
+   "In `_ImmutableDefinitionMeta.__delattr__`, with no condition",
+   "In `AgentDefinition.__delattr__`, with no condition",
+   "In `_ImmutableDefinitionMeta.__setattr__`, with no condition"
+  ],
+  "answer": "A"
+ },
+ {
+  "statement": "ValueError: expected )",
+  "cards": [
+   "In `_math_const`, when `value is None`",
+   "In `_MathParse.args`, when `self.pop() != ('op', ')')`",
+   "In `_MathParse.primary`, when `tok[0] == 'id' and tok[1] in funcs` and `self.peek() is None`",
+   "In `_math_const`, when `_math_vars(node)`"
+  ],
+  "answer": "B"
+ },
+ {
+  "statement": "ValueError: donor_author_wkvs must contain at least 1 author state",
+  "cards": [
+   "In `gram_schmidt_orthogonalize_authors_abtt_np`, when `m_cnt < 1`",
+   "In `gram_schmidt_orthogonalize_authors_abtt_np`, when `not 0 <= l0 < l1 <= n_layers`",
+   "In `gram_schmidt_orthogonalize_authors_abtt_np`, when `donors.ndim != 5`",
+   "In `build_asymmetric_b8_states_np`, when `len(author_6_wkvs) != B8_NUM_AUTHORS`"
+  ],
+  "answer": "A"
+ },
+ {
+  "statement": "ValueError: multi_query_count must be >= 1; got <value>",
+  "cards": [
+   "In `ErratumPayload.__post_init__`, when `int(self.token_count) < 0`",
+   "In `MultiCartridgeArbiter.fan_out_queries`, when `q0_arr.ndim != 1`",
+   "In `_exact_stratum_counts`, when `num_samples <= 0`",
+   "In `CurriculumStage.__post_init__`, when `self.multi_query_count < 1`"
+  ],
+  "answer": "D"
+ },
+ {
+  "statement": "ValueError: metric <value>: each finalizes label and area cites an https page and quotes it",
+  "cards": [
+   "In `Metric._finalizes_is_finalized`, when `not link.evidence.startswith('https://') or not link.quote.strip()`",
+   "In `PublisherAdvice._quoted`, when `not self.quote.strip() or not _https_source(self.source)`",
+   "In `pages`, when `t.pages is None`",
+   "In `Metric._finalizes_is_finalized`, when `self.finalizes is not None and self.publication_stage != 'finalized'`"
+  ],
+  "answer": "A"
+ },
+ {
+  "statement": "ValueError: Custom bounds when converting a Chebyshev background must not change the bbox.",
+  "cards": [
+   "In `ChebyshevField.from_legacy_background`, when `bounds is not None` and `bounds.bbox != bbox`",
+   "In `CellGridBounds.__getitem__`, when `not self.bbox.contains(bbox)`",
+   "In `ChebyshevField.from_legacy`, when `bounds is not None` and `bounds.bbox != bbox`",
+   "In `MaskedImage.mask`, when `value.bbox != self._image.bbox`"
+  ],
+  "answer": "A"
+ },
+ {
+  "statement": "ValueError: batch_size must be at least 1",
+  "cards": [
+   "In `_Anthropic.create`, when `req.path != '/v1/messages'`",
+   "In `run_loop`, when `max_steps < 1`",
+   "In `Model.embed`, when `batch_size is not None and batch_size < 1`",
+   "In `_xai_edit`, when `len(call.images) != 1 or call.mask is not None`"
+  ],
+  "answer": "C"
+ },
+ {
+  "statement": "ValueError: use either --folder (replace folders) or --add-folder (keep existing folders), not both",
+  "cards": [
+   "In `merge_hooks`, when `not isinstance(existing, list)`",
+   "In `_load`, when `json.loads(path.read_text(encoding='utf-8-sig') or '{}')` raised `JSONDecodeError`",
+   "In `_resolve_global_plan`, when `not chosen`",
+   "In `_resolve_global_plan`, when `folders and add_folders`"
+  ],
+  "answer": "D"
+ },
+ {
+  "statement": "ValueError: Session accounting requires a model name",
+  "cards": [
+   "In `SessionModelUsage.__post_init__`, when `value is not None and (type(value) is not int or value < 0)`",
+   "In `parse_zone`, when `not isinstance(value, list) or len(value) != 2`",
+   "In `parse_zone`, when `kind == 'iana' and isinstance(arg, str)` and `ZoneInfo(arg)` raised `ZoneInfoNotFoundError` or `ValueError`",
+   "In `SessionModelUsage.__post_init__`, when `not isinstance(self.model, str) or not self.model.strip()`"
+  ],
+  "answer": "D"
+ },
+ {
+  "statement": "ValueError: site folder needs index.html",
+  "cards": [
+   "In `launch`, when `'error' in site`",
+   "In `Preview.run`, when `action not in ('start', 'check') or not folder`",
+   "In `verify`, when `not path.startswith(site['path'])`",
+   "In `snapshot`, when `(site / 'index.html').is_symlink() or not (site / 'index.html').is_file()`"
+  ],
+  "answer": "D"
+ },
+ {
+  "statement": "ValueError: ROI-meta extension already exists in <value>.",
+  "cards": [
+   "In `write_uid_extension`, when `ext.get_code() == EXTENSION_CODE` and `data.get('magic') in UID_EXTENSION_MAGICS` and `not overwrite`",
+   "In `Preprocessor._validate_inputs`, when `not self.input_folder.exists()`",
+   "In `write_roi_meta_extension`, when `_decode_content(ext) is not None` and `not overwrite`",
+   "In `ROIData.validate_color`, when `type(self.color) is list` and `len(self.color) != 3`"
+  ],
+  "answer": "C"
+ },
+ {
+  "statement": "ValueError: <value> does not hold a list for <value>",
+  "cards": [
+   "In `_merge_command_hooks`, when `json.loads(path.read_text())` raised `ValueError`",
+   "In `_merge_command_hooks`, when `not isinstance(groups, list)`",
+   "In `_merge_command_hooks`, when `not isinstance(hooks, dict)`",
+   "In `_antigravity_add_hooks`, when `json.loads(path.read_text())` raised `ValueError`"
+  ],
+  "answer": "B"
+ },
+ {
+  "statement": "ValueError: line <value>: <value> is not an OpenAlex work ID",
+  "cards": [
+   "In `parse_openalex_lock`, when `line.strip()` and `citekey in lock`",
+   "In `parse_openalex_lock`, when `line.strip()` and `held == work_id and (not _linked(renames, holder, citekey))`",
+   "In `parse_citekey_lock`, when `line.strip()` and `holders.setdefault(citekey, item_id) != item_id`",
+   "In `parse_openalex_lock`, when `line.strip()` and `not _WORK_ID.fullmatch(work_id)`"
+  ],
+  "answer": "D"
+ },
+ {
+  "statement": "ValueError: the converted ONNX model cannot be loaded by the installed onnxruntime (<value>); upgrade onnxruntime or install a matching onnx/skl2onnx pair",
+  "cards": [
+   "In `SklearnAdapter.export`, when `sample is not None` and the loop over `(None, 10, 9)` ended without a result",
+   "In `SklearnAdapter.export`, when `from skl2onnx import to_onnx` raised `ImportError`",
+   "In `SklearnAdapter.export`, when `to_onnx(model, initial_types=t, options=opts, target_opset={'': 17, 'ai.onnx.ml…` raised `Exception` and `k == len(attempts) - 1`",
+   "In `load_callable`, when `not mod or not fn`"
+  ],
+  "answer": "A"
+ },
+ {
+  "statement": "ValueError: args_pattern is not a valid regex: <value>",
+  "cards": [
+   "In `ToolRule._check_transform_args`, when `self.action == 'transform' and self.transform_args is None`",
+   "In `ToolMatcher._check_field_requires_pattern`, when `self.args_pattern_field is not None and self.args_pattern is None`",
+   "In `ToolMatcher._compile_check`, when `re.compile(value)` raised `error`",
+   "In `ToolRule._check_transform_args`, when `self.action != 'transform' and self.transform_args is not None`"
+  ],
+  "answer": "C"
+ },
+ {
+  "statement": "ValueError: not a websocket url: <value>",
+  "cards": [
+   "In `SrpHelper.get_password_authentication_key`, when `u == 0`",
+   "In `WebSocket.__init__`, when `parts.scheme not in ('ws', 'wss')`",
+   "In `SrpHelper.__init__`, when `self.large_a % N == 0`",
+   "In `UserPool.__init__`, when `not user_pool_id or not client_id`"
+  ],
+  "answer": "B"
+ },
+ {
+  "statement": "ValueError: the tenants are read by a table's tenant_id column, not by its <value> column",
+  "cards": [
+   "In `FakeDatabase._learn`, when `self._kind(key.table, column).type_name != self._kind(key.referenced_table, referenced).type_name`",
+   "In `_tenant`, when `not is_tenant_id(value)`",
+   "In `read_tenants`, when `column.name != _TENANT_COLUMN`",
+   "In `_checked`, when `slot is _Slot.TENANT` and `not is_tenant_id(text)`"
+  ],
+  "answer": "C"
+ },
+ {
+  "statement": "ValueError: <value> is not a valid topic name (letters, digits, and _)",
+  "cards": [
+   "In `Server.topic.add`, when `not _wire.valid_topic(name)`",
+   "In `parse_secrets`, when `not valid_secret(line)`",
+   "In `Server.topic.add`, when `name in BUILTIN_TOPICS`",
+   "In `Server.topic.add`, when `name in self._topics`"
+  ],
+  "answer": "A"
+ },
+ {
+  "statement": "ValueError: there are <value> modes, got <value>",
+  "cards": [
+   "In `_Round.__init__`, when `not 0 < self.radius < np.inf`",
+   "In `Cylinder.solve`, when `self._periodic` and `isinstance(boundary, list | tuple) and any((callable(x) or np.any(x) for x in ends))`",
+   "In `_Round._order`, when `not 0 < count <= size`",
+   "In `Cylinder.__init__`, when `side[0] != side[1]`"
+  ],
+  "answer": "C"
+ }
+]

@@ -194,7 +194,7 @@ def test_an_unqualified_model_exits_with_3(project, capsys):
     with FakeAI(Reader(competent=False)) as ai:
         code, out, _ = errlineup(capsys, "lineup", "shop", "--model", "tiny", "--url", ai.url)
     assert code == 3
-    assert "solved 3 of 12 control lineups" in out
+    assert "solved 6 of 24 control lineups" in out
 
 
 @m("P4.3")
@@ -325,7 +325,7 @@ def test_ctrl_c_keeps_what_was_answered(project, capsys):
         original = witness.OllamaWitness.pick
 
         def pick(self, question):
-            if calls == 20:
+            if calls == 32:
                 raise KeyboardInterrupt
             return original(self, question)
 
@@ -337,7 +337,7 @@ def test_ctrl_c_keeps_what_was_answered(project, capsys):
         assert code == 130
         assert "the next run continues from here" in err
         _, out, _ = errlineup(capsys, "lineup", "shop", "--model", "tiny", "--url", ai.url, "--format", "json")
-        assert json.loads(out)["trial"]["remembered"] == 20
+        assert json.loads(out)["trial"]["remembered"] == 32
 
 
 @pytest.mark.parametrize(("host", "warned"), [("127.0.0.1", False), ("localhost", False), ("0.0.0.0", True)])

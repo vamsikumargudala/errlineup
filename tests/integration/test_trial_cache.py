@@ -29,7 +29,7 @@ def test_a_second_run_asks_nothing(project, tmp_path):
         first = judge(project, tmp_path / "r.db", ai)
         asked = len(ai.prompts)
         second = judge(project, tmp_path / "r.db", ai)
-        assert first.asked == asked == 12 + 4 * len(first.verdicts)
+        assert first.asked == asked == 24 + 4 * len(first.verdicts)
         assert len(ai.prompts) == asked
     assert second.asked == 0
     assert second.remembered == asked

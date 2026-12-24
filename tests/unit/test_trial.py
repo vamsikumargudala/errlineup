@@ -1,4 +1,7 @@
+import json
+import runpy
 from collections import Counter
+from pathlib import Path
 
 import pytest
 from fake_ai import Reader
@@ -11,6 +14,7 @@ from errlineup.store import Store
 from errlineup.trial import run
 
 m = pytest.mark.milestone
+ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
@@ -26,10 +30,16 @@ def right(question):
 @m("P3.6")
 def test_controls_are_balanced_and_well_formed():
     questions = controls.questions()
-    assert len(questions) == 12
-    assert [sum(q.answer == letter for q in questions) for letter in LETTERS] == [3, 3, 3, 3]
+    assert len(questions) == 24
+    assert [sum(q.answer == letter for q in questions) for letter in LETTERS] == [6, 6, 6, 6]
     assert all(len(set(q.cards)) == 4 for q in questions)
-    assert len({q.statement for q in questions}) == 12
+    assert len({q.statement for q in questions}) == 24
+
+
+@m("P3.6")
+def test_every_control_was_solved_in_the_blind_trial():
+    script = runpy.run_path(str(ROOT / "scripts" / "make_controls.py"))
+    assert json.loads(script["TARGET"].read_text(encoding="utf-8")) == script["make"]()
 
 
 @m("P3.6")
@@ -39,7 +49,7 @@ def test_a_witness_stuck_on_one_letter_is_refused(shop, store, letter):
     trial = run(scan(shop).sites, witness, store)
     assert not trial.qualification.passed
     assert trial.verdicts == []
-    assert len(witness.questions) == 12, "it must not even be asked about your code"
+    assert len(witness.questions) == 24, "it must not even be asked about your code"
 
 
 @m("P3.6")
@@ -50,11 +60,11 @@ def test_matching_words_is_not_enough_to_qualify(shop, store):
 
 
 @m("P3.6")
-@pytest.mark.parametrize(("mistakes", "passes"), [(0, True), (3, True), (4, False), (12, False)])
-def test_the_line_is_nine_of_twelve(shop, store, mistakes, passes):
+@pytest.mark.parametrize(("mistakes", "passes"), [(0, True), (3, True), (4, False), (24, False)])
+def test_the_line_is_twenty_one_of_twenty_four(shop, store, mistakes, passes):
     wrong = {q.statement for q in controls.questions()[:mistakes]}
     trial = run(scan(shop).sites, Scripted(lambda q: None if q.statement in wrong else q.answer), store)
-    assert trial.qualification.correct == 12 - mistakes
+    assert trial.qualification.correct == 24 - mistakes
     assert trial.qualification.passed is passes
     assert bool(trial.verdicts) is passes
 
@@ -117,5 +127,5 @@ def test_without_a_limit_every_message_ends_up_in_one_place(shop, store):
 def test_progress_is_reported(shop, store):
     seen = []
     run(scan(shop).sites, Scripted(right), store, limit=3, progress=lambda *a: seen.append(a))
-    assert seen[0] == ("Checking the model", 0, 12)
+    assert seen[0] == ("Checking the model", 0, 24)
     assert seen[-1] == ("Judging messages", 2, 3)
