@@ -8,6 +8,8 @@ from errlineup.scanner import scan
 
 m = pytest.mark.milestone
 
+THINGS = "apple book chair door egg flag glass hat ink jar kite lamp map nail oven pen".split()
+
 NET = """
     def bind_zebra(address, hidden_name):
         if address.port > 65535:
@@ -77,6 +79,27 @@ def test_rare_words_count_more_and_the_closest_fill_up_from_other_types(tmp_path
     lineup = next(x for x in lineups if x.site.label == "ValueError")
     others = {s.message for s in lineup.suspects if s != lineup.site}
     assert {"about plum", "about fig"} <= others
+
+
+@m("P3.1")
+def test_other_types_are_compared_with_the_name_of_the_type_too(tmp_path):
+    lines = [f"    if order.{w}:\n        raise TypeError('no {w}')" for w in
+             ("apple", "pear", "ticket", "fig", "date", "expired_ticket", "lime", "late_ticket")]
+    source = "def f(order):\n" + "\n".join(lines) + "\n    if order.x:\n        raise TicketError('come back tomorrow')\n"
+    lineup = next(x for x in build(sites_in(tmp_path, a=source))[0] if x.site.label == "TicketError")
+    assert {s.message for s in lineup.suspects if s != lineup.site} == {
+        "no ticket", "no expired_ticket", "no late_ticket"}
+
+
+@m("P3.1")
+def test_between_equally_close_suspects_the_nearer_one_wins(tmp_path):
+    said = iter("ant bee cat dog elk fox gnu hen ibis jay kid lynx mole newt owl pig quail ram seal toad".split())
+    here, far = ("".join(f"def {part}_{x}(o):\n    if o.{x}:\n        raise ValueError('{next(said)}')\n" for x in names)
+                 for part, names in (("near", ["red", "blue", "pink", "gold"]), ("far", THINGS)))
+    lineups, _ = build(sites_in(tmp_path, here=here, far=far))
+    mine = [x for x in lineups if x.site.file == "here.py"]
+    assert len(mine) == 4
+    assert all(s.file == "here.py" for x in mine for s in x.suspects)
 
 
 @m("P3.1")

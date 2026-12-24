@@ -5,11 +5,11 @@ from __future__ import annotations
 import hashlib
 import math
 from collections import defaultdict
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 from .models import VALUE, Site
-from .wording import words
+from .wording import telling_words
 
 LETTERS = "ABCD"
 SUSPECTS = len(LETTERS)
@@ -99,7 +99,7 @@ def build(sites: Sequence[Site], twins: Collection[Site] = ()) -> tuple[list[Lin
 
 
 class _Index:
-    """Finds the sites whose cards fit a message best. Rare words count more.
+    """Finds the sites whose cards fit a message best. Rare words count more, and words such as "error" don't.
 
     Only cards are compared, because a card is all a reader sees of a decoy. It also means that rewording one
     message can't change anyone else's lineup.
@@ -110,7 +110,7 @@ class _Index:
         self.mix = [_mix(s) for s in sites]
         self.having: dict[str, list[int]] = defaultdict(list)
         self.typed: dict[str, list[int]] = defaultdict(list)
-        card_words = [words(s.card) for s in sites]
+        card_words = [telling_words(s.card) for s in sites]
         for i, (site, found) in enumerate(zip(sites, card_words, strict=True)):
             self.typed[site.label].append(i)
             for w in found:
@@ -122,28 +122,36 @@ class _Index:
         """Every other site, most confusable first.
 
         Errors of the same type come first. The type is part of what a reader sees, so an ImportError next to
-        three cards that import nothing would give itself away.
+        three cards that import nothing would give itself away. Among them, only the message counts: every
+        card of a class called `Template` would seem close to a TemplateError.
         """
+        own = _mix(site) | 1
+
+        def ranked(group: Iterable[int], score: Mapping[int, float]) -> Iterator[Site]:
+            def rank(i: int) -> tuple[float, bool, int, str]:
+                other = self.sites[i]
+                shuffled = self.mix[i] * own % 2**64  # a different order for every message
+                return (-round(score.get(i, 0.0), 9), other.file != site.file, shuffled, other.location)
+
+            return (self.sites[i] for i in sorted(group, key=rank))
+
+        # Later groups are only looked at when the earlier ones don't fill the lineup.
+        said = telling_words(site.message or "")
+        score, same_type = self._score(said), self.typed[site.label]
+        yield from ranked([i for i in score if self.sites[i].label == site.label], score)
+        yield from ranked([i for i in same_type if i not in score], score)
+        score = self._score(said | telling_words(site.label))
+        yield from ranked([i for i in score if self.sites[i].label != site.label], score)
+        others = (i for i, s in enumerate(self.sites) if s.label != site.label and i not in score)
+        yield from ranked(others, score)
+
+    def _score(self, found: frozenset[str]) -> dict[int, float]:
+        """How well each card with at least one of these words fits them."""
         score: dict[int, float] = defaultdict(float)
-        for w in sorted(words(site.statement)):
+        for w in sorted(found):
             for i in self.having.get(w, ()):
                 score[i] += self.weight[w] ** 2 / self.length[i]
-        own = _mix(site)
-
-        def rank(i: int) -> tuple[float, bool, int, str]:
-            other = self.sites[i]
-            return (-round(score.get(i, 0.0), 9), other.file != site.file, self.mix[i] ^ own, other.location)
-
-        # Later groups are only sorted when the earlier ones don't fill the lineup.
-        same_type = self.typed[site.label]
-        for group in (
-            [i for i in score if self.sites[i].label == site.label],
-            [i for i in same_type if i not in score],
-            [i for i in score if self.sites[i].label != site.label],
-        ):
-            yield from (self.sites[i] for i in sorted(group, key=rank))
-        rest = (i for i, s in enumerate(self.sites) if s.label != site.label and i not in score)
-        yield from (self.sites[i] for i in sorted(rest, key=rank))
+        return score
 
 
 def _decoys(site: Site, index: _Index) -> list[Site]:

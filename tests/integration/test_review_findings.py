@@ -10,6 +10,7 @@ from helpers import fits, only, sites_in
 from errlineup.analysis import analyse
 from errlineup.cli import main
 from errlineup.findings import find
+from errlineup.lineup import build
 from errlineup.scanner import scan
 from errlineup.store import Store
 
@@ -319,3 +320,21 @@ def test_cr24_the_label_is_the_name_python_shows(tmp_path):
 def test_cr25_a_library_error_without_arguments_may_have_its_own_text(tmp_path):
     source = "from boto3 import NoCredentialsError\ndef f():\n    raise NoCredentialsError()\n"
     assert only(sites_in(tmp_path, main=source)).dynamic
+
+
+THINGS = "apple book chair door egg flag glass hat ink jar kite lamp map nail oven pen quilt rope sock tent".split()
+
+
+def test_cr26_a_card_is_not_close_because_it_mentions_an_error(tmp_path):
+    checks = "".join(f"def a_{x}({x}):\n    if {x} > TOP: raise ValueError('pick another {x}')\n" for x in THINGS[:14])
+    lookups = "".join(f"def b_{x}({x}):\n    try: return SHELF[{x}]\n    except KeyError: raise ValueError('nobody "
+                      f"knows this {x}')\n" for x in THINGS[14:])
+    lineups, _ = build(sites_in(tmp_path, main=checks + lookups))
+    decoys = [s.card for x in lineups for s in x.suspects if s != x.site]
+    assert 0.1 < sum("raised" in card for card in decoys) / len(decoys) < 0.5, "30% of the cards mention one"
+
+
+def test_cr26_different_messages_get_different_suspects(tmp_path):
+    source = "".join(f"def f_{x}({x}):\n    if {x} > TOP: raise ValueError('no. {n}')\n" for n, x in enumerate(THINGS))
+    lineups, _ = build(sites_in(tmp_path, main=source))
+    assert len({frozenset(s.card for s in x.suspects) for x in lineups}) > 0.8 * len(lineups)
