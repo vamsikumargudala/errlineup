@@ -9,6 +9,8 @@ import http
 import os
 import re
 import warnings
+from bisect import bisect_left
+from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -33,6 +35,8 @@ LOG_LEVELS = {"error", "critical", "fatal"}
 LOGGER_NAME = re.compile(r"^_*(log|logger|logging)$", re.I)
 TEXT_KEYWORDS = ("detail", "message", "msg", "reason", "description", "error", "title", "text")
 TEXT_ATTRIBUTES = ("message", "detail", "default_detail", "default_message", "msg", "description")
+INTERESTING = re.compile(r"\b(?:raise|assert|error|critical|fatal)\b")
+"""Every error the scanner reports has one of these words on one of its lines."""
 IGNORE_COMMENT = re.compile(r"#\s*errlineup:\s*ignore\b")
 MAX_CONDITIONS = 4
 
@@ -55,10 +59,14 @@ class ScanResult:
 
 @dataclass(frozen=True)
 class _Class:
-    """An exception class defined in the project."""
+    """What matters about a class that might be an exception. The rest of its body is let go."""
 
-    node: ast.ClassDef
     file: str
+    parents: tuple[str, ...]
+    init: ast.FunctionDef | None
+    shows: ast.FunctionDef | None
+    attributes: Env
+    """Its class-level values, stored as `self.name`."""
     constants: Env
 
 
@@ -88,12 +96,17 @@ class _Place:
 
 
 def scan(root: str | Path, *, exclude: Sequence[str] = (), logs: bool = True) -> ScanResult:
-    """Scan a folder or a single file."""
+    """Scan a folder or a single file.
+
+    Each syntax tree is dropped as soon as its file has been walked. Only raises are kept until the end,
+    because the text of an exception may be set by a class in a file that comes later.
+    """
     base = Path(root)
     if not base.exists():
         raise FileNotFoundError(f"no such file or folder: {base}")
     result = ScanResult()
-    parsed: list[tuple[str, ast.Module, list[str]]] = []
+    classes: dict[str, list[_Class]] = {}
+    walkers: list[_Walker] = []
     for path in _python_files(base, exclude):
         name = path.name if base.is_file() else path.relative_to(base).as_posix()
         result.files += 1
@@ -102,25 +115,20 @@ def scan(root: str | Path, *, exclude: Sequence[str] = (), logs: bool = True) ->
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 tree = ast.parse(source)
-            parsed.append((name, tree, source.decode("utf-8", "replace").splitlines()))
+            walker = _Walker(name, source.decode("utf-8", "replace").splitlines(), tree, classes, logs)
+            walkers.append(walker)
+            walker.walk(tree)
         except SyntaxError as exc:
             result.problems.append(Problem(name, exc.lineno or 1, f"syntax error: {exc.msg}"))
-        except (OSError, ValueError, RecursionError) as exc:
-            result.problems.append(Problem(name, 1, f"can't read the file: {exc}"))
-
-    classes: dict[str, list[_Class]] = {}
-    constants = {name: _module_constants(tree) for name, tree, _ in parsed}
-    for name, tree, _ in parsed:
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ClassDef):
-                classes.setdefault(node.name, []).append(_Class(node, name, constants[name]))
-    for name, tree, lines in parsed:
-        walker = _Walker(name, lines, classes, constants[name], logs, _imported_modules(tree))
-        try:
-            walker.block(tree.body, _Place(), dict(constants[name]))
         except RecursionError:
             result.problems.append(Problem(name, 1, "the code is nested too deeply to follow"))
-            continue
+        except (OSError, ValueError) as exc:
+            result.problems.append(Problem(name, 1, f"can't read the file: {exc}"))
+    for walker in walkers:
+        try:
+            walker.finish()
+        except RecursionError:
+            result.problems.append(Problem(walker.file, 1, "the code is nested too deeply to follow"))
         result.sites += walker.sites
     result.sites.sort(key=lambda s: (s.file, s.line))
     return result
@@ -150,27 +158,28 @@ def _excluded(path: str, patterns: Sequence[str]) -> bool:
     return any(fnmatch.fnmatch(path, p.rstrip("/")) or path.startswith(p.rstrip("/") + "/") for p in patterns)
 
 
-def _module_constants(tree: ast.Module) -> Env:
+def _module_constants(tree: ast.Module, changed: set[str]) -> Env:
     """Names assigned exactly once at module level to fixed text or numbers."""
-    counts: dict[str, int] = {}
-    for name in _bound_names(tree.body):
-        counts[name] = counts.get(name, 0) + 1
-    changed = {n for node in ast.walk(tree) if isinstance(node, ast.Global) for n in node.names}
+    counts = Counter(_bound_names(tree.body))
     env: Env = {}
     for node in tree.body:
         target, value = _simple_assignment(node)
-        if target and value is not None and counts.get(target) == 1 and target not in changed:
+        if target and value is not None and counts[target] == 1 and target not in changed:
             text = render(value, env)
             if text.known:
                 env[target] = text
     return env
 
 
-def _imported_modules(tree: ast.Module) -> set[str]:
-    return {
-        (alias.asname or alias.name).split(".")[0]
-        for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names
-    }
+def _read_class(node: ast.ClassDef, file: str, constants: Env) -> _Class:
+    methods = {n.name: n for n in node.body if isinstance(n, ast.FunctionDef)}
+    attributes: Env = {}
+    for statement in node.body:
+        name, value = _simple_assignment(statement)
+        if name and value is not None:
+            attributes[f"self.{name}"] = render(value, constants)
+    parents = tuple(exception_name(b) for b in node.bases)
+    return _Class(file, parents, methods.get("__init__"), methods.get("__str__"), attributes, constants)
 
 
 def _simple_assignment(node: ast.stmt) -> tuple[str | None, ast.expr | None]:
@@ -204,15 +213,48 @@ def _bound_names(nodes: Iterable[ast.AST]) -> Iterator[str]:
 class _Walker:
     """Walks one file, tracking which conditions hold and what each variable contains."""
 
-    def __init__(self, file: str, lines: list[str], classes: dict[str, list[_Class]], constants: Env,
-                 logs: bool, modules: set[str]) -> None:
+    def __init__(self, file: str, lines: list[str], tree: ast.Module, classes: dict[str, list[_Class]],
+                 logs: bool) -> None:
         self.file = file
-        self.lines = lines
-        self.classes = classes
-        self.constants = constants
         self.logs = logs
-        self.modules = modules
+        self.classes = classes
         self.sites: list[Site] = []
+        self.raises: list[tuple[ast.Raise, _Place, Env]] = []
+        self.modules: set[str] = set()
+        self.ignored = {n for n, line in enumerate(lines, 1) if IGNORE_COMMENT.search(line)}
+        self.interesting = [n for n, line in enumerate(lines, 1) if INTERESTING.search(line)]
+
+        found: list[ast.ClassDef] = []
+        changed: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                found.append(node)
+            elif isinstance(node, ast.Global):
+                changed.update(node.names)
+            elif isinstance(node, ast.Import):
+                self.modules.update((a.asname or a.name).split(".")[0] for a in node.names)
+        self.constants = _module_constants(tree, changed)
+        for node in found:
+            if node.bases:  # an exception always has a parent
+                classes.setdefault(node.name, []).append(_read_class(node, file, self.constants))
+
+    def walk(self, tree: ast.Module) -> None:
+        if self.interesting:
+            self.block(tree.body, _Place(), dict(self.constants))
+
+    def finish(self) -> None:
+        """Work out the raises, now that every class in the project is known."""
+        for node, place, env in self.raises:
+            self.raise_(node, place, env)
+        self.raises = []
+
+    def worth_reading(self, node: ast.stmt) -> bool:
+        """False when no line of this statement can raise or log anything."""
+        i = bisect_left(self.interesting, node.lineno)
+        return i < len(self.interesting) and self.interesting[i] <= (node.end_lineno or node.lineno)
+
+    def is_ignored(self, node: ast.stmt) -> bool:
+        return any(n in self.ignored for n in range(node.lineno, (node.end_lineno or node.lineno) + 1))
 
     # Statements. Each step returns the place after the statement, or None if the code never gets past it.
 
@@ -229,7 +271,7 @@ class _Walker:
     def statement(self, node: ast.stmt, place: _Place, env: Env) -> _Place | None:
         match node:
             case ast.FunctionDef() | ast.AsyncFunctionDef():
-                self.function(node, place, env)
+                self.function(node, place)
                 env.pop(node.name, None)
             case ast.ClassDef():
                 inside = _Place(function=_inside(place.function, node.name))
@@ -255,9 +297,10 @@ class _Walker:
             case ast.Assert(test=test, msg=msg) if msg is not None:
                 here = place.when(describe(test, False))
                 text = render(msg, env)
-                self.add(node, "assert", "AssertionError", text, here, names_in(msg), builtin=True)
+                self.add(node, "assert", "AssertionError", text, here, names_in(msg), env, builtin=True)
             case ast.Raise():
-                self.raise_(node, place, env)
+                if not self.is_ignored(node):
+                    self.raises.append((node, place, dict(env)))
                 return None
             case ast.Return() | ast.Continue() | ast.Break():
                 return None
@@ -270,7 +313,9 @@ class _Walker:
                     env.pop(name, None)
         return place
 
-    def function(self, node: ast.FunctionDef | ast.AsyncFunctionDef, place: _Place, env: Env) -> None:
+    def function(self, node: ast.FunctionDef | ast.AsyncFunctionDef, place: _Place) -> None:
+        if not self.worth_reading(node):
+            return
         a = node.args
         params = [*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg]
         local = {p.arg for p in params if p} | set(_bound_names(node.body))
@@ -311,9 +356,10 @@ class _Walker:
 
     def for_(self, node: ast.For | ast.AsyncFor, place: _Place, env: Env) -> _Place | None:
         self.forget(node, env)
-        looping = Condition(f"looping over {code(node.iter)}", weak=True)
+        looping = Condition(lambda: f"looping over {code(node.iter)}", weak=True, loop=True)
         self.block(node.body, place.when(looping), dict(env))
-        ended = place.when(Condition(f"the loop over {code(node.iter)} ended without a result", weak=True))
+        ended = place.when(
+            Condition(lambda: f"the loop over {code(node.iter)} ended without a result", weak=True))
         if node.orelse:
             after = self.block(node.orelse, ended, env)
             return place if _has_break(node.body) else after
@@ -342,9 +388,9 @@ class _Walker:
         return place.when(survivors[0]) if len(survivors) == 1 else place
 
     def match_(self, node: ast.Match, place: _Place, env: Env) -> _Place | None:
-        subject = code(node.subject)
-        tested = tuple(n for n in names_in(node.subject) if n not in ("self", "cls"))
-        unmatched = Condition(f"{subject} matches none of the known cases", tested)
+        subject = node.subject
+        unmatched = Condition(lambda: f"{code(subject)} matches none of the known cases",
+                              lambda: [n for n in names_in(subject) if n not in ("self", "cls")])
         envs: list[Env] = []
         some_end = open_ended = True
         for case in node.cases:
@@ -353,8 +399,7 @@ class _Walker:
                 open_ended = False
                 inside = place.when(unmatched)
             else:
-                guard = f" and {code(case.guard)}" if case.guard else ""
-                inside = place.when(Condition(f"{subject} matches {code(case.pattern)}{guard}"))
+                inside = place.when(_matches(subject, case))
             env_case = dict(env)
             for name in _bound_names([case.pattern]):
                 env_case.pop(name, None)
@@ -400,7 +445,7 @@ class _Walker:
         looks_like_a_class = name.lstrip("_")[:1].isupper() or _builtin_exception(name) is not None
         if call is None and not looks_like_a_class:
             if not isinstance(exc, ast.Name | ast.Attribute | ast.Subscript):
-                self.add(node, "raise", "Error", Text(VALUE), place, names_in(exc), builtin=True)
+                self.add(node, "raise", "Error", Text(VALUE), place, names_in(exc), env, builtin=True)
             return
         label = name if looks_like_a_class else "Error"
         if label in SIGNALS:
@@ -419,7 +464,7 @@ class _Walker:
         if self.caught_here(name, place):
             return
         shown = names_in(call) if call else []
-        self.add(node, "raise", label, text, place, shown, builtin=builtin or label == "Error")
+        self.add(node, "raise", label, text, place, shown, env, builtin=builtin or label == "Error")
 
     def caught_here(self, name: str, place: _Place) -> bool:
         """True when a `try` in this same function swallows the error before anyone sees it."""
@@ -449,32 +494,23 @@ class _Walker:
         info = self.find_class(name)
         if info is None or depth > 5:
             return None
-        parents = [exception_name(b) for b in info.node.bases]
-        methods = {n.name: n for n in info.node.body if isinstance(n, ast.FunctionDef)}
-        own: Env = {}
-        for node in info.node.body:
-            attribute, value = _simple_assignment(node)
-            if attribute and value is not None:
-                own[f"self.{attribute}"] = render(value, info.constants)
-        attributes = own | attributes
+        attributes = info.attributes | attributes
         inner = info.constants | attributes
-        init = methods.get("__init__")
         passed: ast.Call | None = None
-        if init:
-            inner.update(_bind(init, call, env))
-            passed = _follow(init.body, inner)
-        shows = methods.get("__str__")
-        if shows:
-            for node in shows.body:
+        if info.init:
+            inner.update(_bind(info.init, call, env))
+            passed = _follow(info.init.body, inner)
+        if info.shows:
+            for node in info.shows.body:
                 if isinstance(node, ast.Return) and node.value is not None:
                     return render(node.value, inner)
             return Text(VALUE)
         if passed:
             if not (passed.args or passed.keywords):
                 return Text("", is_str=True)
-            return self.message(parents[0] if parents else "", passed, inner, depth + 1, attributes)
-        if not init:
-            for parent in parents:
+            return self.message(info.parents[0], passed, inner, depth + 1, attributes)
+        if not info.init:
+            for parent in info.parents:
                 above = self.class_message(parent, call, env, depth + 1, attributes)
                 if above is not None:
                     return above
@@ -508,16 +544,20 @@ class _Walker:
             if text.is_str and len(call.args) > 1:
                 text = percent(text, call.args[1:], env)
         level = "ERROR" if func.attr == "error" else "CRITICAL"
-        self.add(node, "log", level, text, place, names_in(call), builtin=True)
+        self.add(node, "log", level, text, place, names_in(call), env, builtin=True)
 
     def add(self, node: ast.stmt, kind: Kind, label: str, text: Text | None, place: _Place,
-            shown: list[str], *, builtin: bool) -> None:
-        last = node.end_lineno or node.lineno
-        if any(IGNORE_COMMENT.search(line) for line in self.lines[node.lineno - 1 : last]):
+            shown: list[str], env: Env, *, builtin: bool) -> None:
+        if self.is_ignored(node):
             return
         conditions = place.conditions
         nearest = _nearest(conditions)
         names = [*(text.names if text else ()), *shown]
+        # After `parts = urlsplit(url)`, a message that shows `url` also tells the reader about `parts`.
+        for name in (n for c in nearest for n in c.tested):
+            source = env.get(name.split(".")[0])
+            if source and set(source.names) & set(names):
+                names.append(name)
         message = tidy(text.text) if text else None
         self.sites.append(Site(
             file=self.file,
@@ -543,7 +583,7 @@ def _nearest(conditions: tuple[Condition, ...]) -> tuple[Condition, ...]:
         if not c.weak:
             break
         trailing.append(c)
-    exits = [c for c in reversed(trailing) if not c.text.startswith("looping over ")]
+    exits = [c for c in reversed(trailing) if not c.loop]
     if exits:
         return tuple(exits)
     strong = [c for c in conditions if not c.weak]
@@ -553,8 +593,8 @@ def _nearest(conditions: tuple[Condition, ...]) -> tuple[Condition, ...]:
 def _shown(conditions: tuple[Condition, ...]) -> tuple[Condition, ...]:
     """What the card lists: the nearest few, without repeats."""
     unique = {c.text: c for c in conditions}
-    if any(not c.text.startswith("looping over ") for c in unique.values()):
-        unique = {t: c for t, c in unique.items() if not t.startswith("looping over ")}
+    if any(not c.loop for c in unique.values()):
+        unique = {t: c for t, c in unique.items() if not c.loop}
     return tuple(unique.values())[-MAX_CONDITIONS:]
 
 
@@ -619,10 +659,19 @@ def _handler(h: ast.ExceptHandler) -> _Handler:
     return _Handler(tuple(exception_name(k) for k in kinds), surfaces)
 
 
+def _matches(subject: ast.expr, case: ast.match_case) -> Condition:
+    guard = case.guard
+    return Condition(lambda: f"{code(subject)} matches {code(case.pattern)}"
+                     + (f" and {code(guard)}" if guard else ""))
+
+
 def _failure(h: ast.ExceptHandler, body: list[ast.stmt]) -> Condition:
+    return Condition(lambda: _failure_text(h, body[0]))
+
+
+def _failure_text(h: ast.ExceptHandler, first: ast.stmt) -> str:
     kinds = h.type.elts if isinstance(h.type, ast.Tuple) else [h.type] if h.type else []
     what = " or ".join(f"`{exception_name(k) or 'an error'}`" for k in kinds) or "an error"
-    first = body[0]
     source: ast.AST = first
     if isinstance(first, ast.Expr | ast.Return | ast.Assign | ast.AnnAssign | ast.AugAssign) and first.value:
         source = first.value.value if isinstance(first.value, ast.Await) else first.value
@@ -630,8 +679,8 @@ def _failure(h: ast.ExceptHandler, body: list[ast.stmt]) -> Condition:
         source = first.items[0].context_expr
     elif isinstance(first, ast.If | ast.For | ast.AsyncFor | ast.While | ast.Try | ast.TryStar | ast.Match
                     | ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-        return Condition(f"{what} was raised")
-    return Condition(f"{code(source, 80)} raised {what}")
+        return f"{what} was raised"
+    return f"{code(source, 80)} raised {what}"
 
 
 def _builtin_exception(name: str) -> type[BaseException] | None:

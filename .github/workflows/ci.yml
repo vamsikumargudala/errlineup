@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install --upgrade "pip>=25.1"
+      - run: pip install --group dev hatchling -e .
+      - run: ruff check .
+      - run: mypy
+      - run: python -m playwright install --with-deps chromium
+      # The test against a real Ollama server is skipped here. Everything else runs.
+      - run: python -m pytest
+      - name: errlineup checks itself
+        run: errlineup scan src --format github --strict

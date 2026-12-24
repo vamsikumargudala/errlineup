@@ -6,7 +6,7 @@ import json
 import re
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from errlineup.controls import questions
@@ -23,14 +23,15 @@ def choose(prompt: str, card: str) -> str | None:
 class Reader:
     """Solves the controls, knows the right card for some messages, and says A to everything else."""
 
-    def __init__(self, known: dict[str, str] | None = None, *, competent: bool = True) -> None:
-        self.known = dict(known or {})
-        if competent:
-            self.known |= {q.statement: q.cards["ABCD".index(q.answer)] for q in questions()}
+    def __init__(self, known: Iterable[tuple[str, str]] = (), *, competent: bool = True) -> None:
+        self.known: dict[str, list[str]] = {}
+        controls = [(q.statement, q.cards["ABCD".index(q.answer)]) for q in questions()] if competent else []
+        for statement, card in [*known, *controls]:
+            self.known.setdefault(statement, []).append(card)
 
     def __call__(self, prompt: str) -> str:
-        statement = prompt.splitlines()[1]
-        return choose(prompt, self.known.get(statement, "")) or "A"
+        cards = self.known.get(prompt.splitlines()[1], [])
+        return next((letter for card in cards if (letter := choose(prompt, card))), "A")
 
 
 class FakeAI:

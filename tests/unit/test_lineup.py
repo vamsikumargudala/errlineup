@@ -3,7 +3,7 @@ from math import comb
 import pytest
 from helpers import sites_in
 
-from errlineup.lineup import LETTERS, PASS_MARK, ROUNDS, SUSPECTS, build
+from errlineup.lineup import LETTERS, PASS_MARK, ROUNDS, SUSPECTS, LineupMaker, build
 from errlineup.scanner import scan
 
 m = pytest.mark.milestone
@@ -112,6 +112,15 @@ def test_a_log_line_is_not_a_decoy_for_the_raise_next_to_it(shop):
     lineups, _ = build(scan(shop).sites)
     log = next(x for x in lineups if x.site.statement.startswith("ERROR payment gateway"))
     assert not any("did not answer in time" in s.statement for s in log.suspects)
+
+
+@m("P3.1")
+def test_making_one_lineup_gives_the_same_result_as_making_all(shop):
+    sites = scan(shop).sites
+    maker = LineupMaker(sites)
+    lineups, unjudged = build(sites)
+    assert [maker.make(x.site) for x in lineups] == lineups
+    assert [maker.make(s) for s, _ in unjudged] == [why for _, why in unjudged]
 
 
 @m("P3.2")

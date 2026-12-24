@@ -69,8 +69,11 @@ class Store:
         self.close()
 
     def _run(self, sql: str, args: tuple[object, ...] = ()) -> list[Any]:
-        with self._lock:
-            return self._db.execute(sql, args).fetchall()
+        try:
+            with self._lock:
+                return self._db.execute(sql, args).fetchall()
+        except sqlite3.Error as exc:
+            raise StoreError(f"the results database {self.path} stopped working: {exc}") from exc
 
     # AI answers
 

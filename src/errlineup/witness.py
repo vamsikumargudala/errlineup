@@ -45,7 +45,9 @@ class Witness(Protocol):
 class OllamaWitness:
     """A model served by Ollama."""
 
-    def __init__(self, model: str, url: str = "http://127.0.0.1:11434", *, allow_remote: bool = False,
+    DEFAULT_URL = "http://127.0.0.1:11434"
+
+    def __init__(self, model: str, url: str = DEFAULT_URL, *, allow_remote: bool = False,
                  timeout: float = 120) -> None:
         self.model = model
         self._http = _Http(url, "Ollama", "Start it with `ollama serve`.", allow_remote, timeout)
@@ -88,7 +90,9 @@ class OllamaWitness:
 class OpenAIWitness:
     """A model behind an OpenAI-compatible API, such as llama.cpp, LM Studio or vLLM."""
 
-    def __init__(self, model: str, url: str = "http://127.0.0.1:8080", *, allow_remote: bool = False,
+    DEFAULT_URL = "http://127.0.0.1:8080"
+
+    def __init__(self, model: str, url: str = DEFAULT_URL, *, allow_remote: bool = False,
                  timeout: float = 120) -> None:
         self.model = model
         url = url.rstrip("/").removesuffix("/v1")
@@ -164,7 +168,7 @@ class _Http:
         self.url, self.name, self.hint, self.timeout = url.rstrip("/"), name, hint, timeout
         parts = urlsplit(self.url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
-            raise WitnessError(f"{url!r} isn't a web address. Use something like http://127.0.0.1:11434.")
+            raise WitnessError(f"{self.url!r} isn't a web address. Use something like http://127.0.0.1:11434.")
         local = is_local(self.url)
         if not local and not allow_remote:
             raise WitnessError(f"{parts.hostname} isn't this machine, and the questions contain parts of "
@@ -197,13 +201,15 @@ class _Http:
         except OSError as exc:
             raise WitnessError(f"lost the connection to {self.name} at {self.url}: {exc}") from exc
         if len(raw) > MAX_REPLY_BYTES:
-            raise WitnessError(f"{self.name} at {self.url} sent a reply that is far too large")
+            raise WitnessError(f"{self.name} at {self.url} sent more than {MAX_REPLY_BYTES} bytes "
+                               "for one letter")
         try:
             reply = json.loads(raw)
         except ValueError as exc:
             raise WitnessError(f"{self.name} at {self.url} sent something that isn't JSON") from exc
         if not isinstance(reply, dict):
-            raise WitnessError(f"{self.name} at {self.url} sent an unexpected reply")
+            raise WitnessError(f"{self.name} at {self.url} sent a {type(reply).__name__} "
+                               "where an object belongs")
         return reply
 
     def _too_slow(self) -> WitnessError:

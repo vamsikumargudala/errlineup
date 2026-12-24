@@ -1,0 +1,31 @@
+# Runs errlineup with its own Ollama. Nothing is reachable from outside this machine.
+#
+#   CODE=../my-project docker compose up -d
+#   docker compose exec ollama ollama pull qwen3:4b
+#   CODE=../my-project docker compose run --rm lineup
+#   open http://localhost:4774
+
+services:
+  dashboard:
+    build: .
+    ports: ["127.0.0.1:4774:4774"]
+    volumes: ["${CODE:-.}:/code:ro", "results:/data"]
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama
+    volumes: ["models:/root/.ollama"]
+    restart: unless-stopped
+
+  lineup:
+    build: .
+    profiles: [lineup]
+    depends_on: [ollama]
+    volumes: ["${CODE:-.}:/code:ro", "results:/data"]
+    # --allow-remote is needed because the model runs in the container next door.
+    command: ["lineup", "/code", "--model", "${MODEL:-qwen3:4b}", "--url", "http://ollama:11434",
+              "--allow-remote", "--db", "/data/results.db"]
+
+volumes:
+  models:
+  results:

@@ -42,13 +42,13 @@ How the gate works:
 
 ## Phase 4: command line, dashboard, packaging
 
-- [ ] P4.1 `scan` prints text, JSON and GitHub annotations with the documented exit codes
-- [ ] P4.2 A baseline hides accepted findings and still fails on new ones
-- [ ] P4.3 `lineup` returns the documented exit codes, and AI verdicts fail the build only with `--strict`
-- [ ] P4.4 Settings are read from `pyproject.toml`, and bad settings are named in the error
-- [ ] P4.5 `show` prints the exact question the model gets
-- [ ] P4.6 The dashboard serves results and records human answers
-- [ ] P4.7 The dashboard refuses foreign hosts, foreign origins, oversized bodies and unknown paths, and sends a strict content policy
+- [x] P4.1 `scan` prints text, JSON and GitHub annotations with the documented exit codes
+- [x] P4.2 A baseline hides accepted findings and still fails on new ones
+- [x] P4.3 `lineup` returns the documented exit codes, and AI verdicts fail the build only with `--strict`
+- [x] P4.4 Settings are read from `pyproject.toml`, and bad settings are named in the error
+- [x] P4.5 `show` prints the exact question the model gets
+- [x] P4.6 The dashboard serves results and records human answers
+- [x] P4.7 The dashboard refuses foreign hosts, foreign origins, oversized bodies and unknown paths, and sends a strict content policy
 
 ## Phase 5: end to end
 

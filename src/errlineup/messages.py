@@ -120,8 +120,11 @@ def dotted(node: ast.AST) -> str | None:
 
 
 def tidy(text: str, limit: int = 400) -> str:
-    """One line, single spaces, and never long enough to flood a prompt."""
-    text = " ".join(text.split())
+    """One line, single spaces, never long enough to flood a prompt, and safe to print.
+
+    Control and direction characters are replaced, because scanned code must not be able to drive a terminal.
+    """
+    text = "".join(c if c.isprintable() else "\N{REPLACEMENT CHARACTER}" for c in " ".join(text.split()))
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 

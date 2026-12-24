@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import math
-from collections import Counter, defaultdict
-from collections.abc import Collection, Sequence
+from collections import defaultdict
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
 
 from .models import VALUE, Site
@@ -56,29 +56,45 @@ class Lineup:
         return Question(self.site.statement, tuple(s.card for s in order), LETTERS[order.index(self.site)])
 
 
-def build(sites: Sequence[Site], twins: Collection[Site] = ()) -> tuple[list[Lineup], list[tuple[Site, str]]]:
-    """Lineups for every site that can be judged, and the reason for each one that can't.
+class LineupMaker:
+    """Makes lineups one at a time, so opening a large project doesn't mean making thousands."""
 
-    `twins` are already known to be ambiguous, so nobody needs to be asked about them.
-    """
-    known = {s.fingerprint for s in twins}
-    candidates = [s for s in sites if not s.silent and not s.dynamic]
-    index = _Index(candidates)
+    def __init__(self, sites: Sequence[Site], twins: Collection[Site] = ()) -> None:
+        """`twins` are already known to be ambiguous, so nobody needs to be asked about them."""
+        self._twins = {s.fingerprint for s in twins}
+        self._index = _Index([s for s in sites if not s.silent and not s.dynamic])
+
+    def refusal(self, site: Site) -> str | None:
+        """Why this message can't be judged whatever the rest of the project looks like."""
+        if site.silent:
+            return "it has no message"
+        if site.dynamic:
+            return "its message is only known at run time"
+        if site.fingerprint in self._twins:
+            return "it is already reported as a twin"
+        return None
+
+    def make(self, site: Site) -> Lineup | str:
+        """The lineup for this message, or the reason there can't be one."""
+        if reason := self.refusal(site):
+            return reason
+        decoys = _decoys(site, self._index)
+        if len(decoys) < SUSPECTS - 1:
+            return "the project has too few different errors to compare it with"
+        return Lineup(site, _starting_order(site, decoys))
+
+
+def build(sites: Sequence[Site], twins: Collection[Site] = ()) -> tuple[list[Lineup], list[tuple[Site, str]]]:
+    """Lineups for every site that can be judged, and the reason for each one that can't."""
+    maker = LineupMaker(sites, twins)
     lineups: list[Lineup] = []
     unjudged: list[tuple[Site, str]] = []
     for site in sites:
-        if site.silent:
-            unjudged.append((site, "it has no message"))
-        elif site.dynamic:
-            unjudged.append((site, "its message is only known at run time"))
-        elif site.fingerprint in known:
-            unjudged.append((site, "it is already reported as a twin"))
+        made = maker.make(site)
+        if isinstance(made, Lineup):
+            lineups.append(made)
         else:
-            decoys = _decoys(site, index)
-            if len(decoys) < SUSPECTS - 1:
-                unjudged.append((site, "the project has too few different errors to compare it with"))
-            else:
-                lineups.append(Lineup(site, _starting_order(site, decoys)))
+            unjudged.append((site, made))
     return lineups, unjudged
 
 
@@ -91,32 +107,43 @@ class _Index:
 
     def __init__(self, sites: Sequence[Site]) -> None:
         self.sites = sites
-        self.words = [words(s.card) for s in sites]
-        seen = Counter(w for ws in self.words for w in ws)
-        self.weight = {w: math.log(1 + len(sites) / n) for w, n in seen.items()}
-        self.length = [math.sqrt(sum(self.weight[w] ** 2 for w in ws)) or 1.0 for ws in self.words]
+        self.mix = [_mix(s) for s in sites]
         self.having: dict[str, list[int]] = defaultdict(list)
-        for i, ws in enumerate(self.words):
-            for w in ws:
+        self.typed: dict[str, list[int]] = defaultdict(list)
+        card_words = [words(s.card) for s in sites]
+        for i, (site, found) in enumerate(zip(sites, card_words, strict=True)):
+            self.typed[site.label].append(i)
+            for w in found:
                 self.having[w].append(i)
+        self.weight = {w: math.log(1 + len(sites) / len(places)) for w, places in self.having.items()}
+        self.length = [math.sqrt(sum(self.weight[w] ** 2 for w in found)) or 1.0 for found in card_words]
 
-    def closest(self, site: Site) -> list[Site]:
+    def closest(self, site: Site) -> Iterator[Site]:
         """Every other site, most confusable first.
 
         Errors of the same type come first. The type is part of what a reader sees, so an ImportError next to
         three cards that import nothing would give itself away.
         """
         score: dict[int, float] = defaultdict(float)
-        for w in words(site.statement):
+        for w in sorted(words(site.statement)):
             for i in self.having.get(w, ()):
                 score[i] += self.weight[w] ** 2 / self.length[i]
+        own = _mix(site)
 
-        def rank(i: int) -> tuple[bool, float, bool, str, str]:
+        def rank(i: int) -> tuple[float, bool, int, str]:
             other = self.sites[i]
-            return (other.label != site.label, -round(score.get(i, 0.0), 9), other.file != site.file,
-                    _mix(site, other), other.location)
+            return (-round(score.get(i, 0.0), 9), other.file != site.file, self.mix[i] ^ own, other.location)
 
-        return [self.sites[i] for i in sorted(range(len(self.sites)), key=rank)]
+        # Later groups are only sorted when the earlier ones don't fill the lineup.
+        same_type = self.typed[site.label]
+        for group in (
+            [i for i in score if self.sites[i].label == site.label],
+            [i for i in same_type if i not in score],
+            [i for i in score if self.sites[i].label != site.label],
+        ):
+            yield from (self.sites[i] for i in sorted(group, key=rank))
+        rest = (i for i, s in enumerate(self.sites) if s.label != site.label and i not in score)
+        yield from (self.sites[i] for i in sorted(rest, key=rank))
 
 
 def _decoys(site: Site, index: _Index) -> list[Site]:
@@ -137,9 +164,10 @@ def _decoys(site: Site, index: _Index) -> list[Site]:
 
 
 def _starting_order(site: Site, decoys: list[Site]) -> tuple[Site, ...]:
-    return tuple(sorted([site, *decoys], key=lambda s: _mix(site, s)))
+    own = _mix(site, "order")
+    return tuple(sorted([site, *decoys], key=lambda s: _mix(s) ^ own))
 
 
-def _mix(site: Site, other: Site) -> str:
-    """A fixed but arbitrary order that differs from site to site. Built from cards, never from messages."""
-    return hashlib.sha256(f"{site.card}\x1f{other.card}".encode()).hexdigest()
+def _mix(site: Site, purpose: str = "") -> int:
+    """A fixed but arbitrary number. Built from the card, never from the message."""
+    return int.from_bytes(hashlib.sha256(f"{purpose}{site.card}".encode()).digest()[:8])

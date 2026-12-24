@@ -121,6 +121,13 @@ def test_nothing_withheld(tmp_path, test, text):
 
 
 @m("P2.6")
+def test_showing_the_source_of_a_value_is_enough(tmp_path):
+    body = "count = len(name)\nif count > limit:\n    raise ValueError(f\"{X} is too long\")"
+    assert codes(tmp_path, body.replace("{X}", "{name}")) == []
+    assert codes(tmp_path, body.replace("{X}", "{mode}")) == ["withheld"]
+
+
+@m("P2.6")
 def test_withheld_names_the_value_and_is_only_advice(tmp_path):
     sites = sites_in(tmp_path, main='def f(mode):\n    if mode not in M:\n        raise ValueError("unsupported mode")\n')
     finding, = find(sites)

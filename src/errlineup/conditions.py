@@ -5,7 +5,9 @@ from __future__ import annotations
 import ast
 import itertools
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cached_property
 
 from .messages import dotted, names_in
 
@@ -27,18 +29,31 @@ _SECRET_PAIRS = {("api", "key"), ("private", "key"), ("secret", "key"), ("access
 
 @dataclass(frozen=True)
 class Condition:
-    """Something that was true when the error happened."""
+    """Something that was true when the error happened.
 
-    text: str
-    tested: tuple[str, ...] = ()
-    """Values it compares whose content the condition doesn't reveal."""
+    The wording is worked out only when an error needs it. Most conditions in a project lead to no error.
+    """
+
+    say: Callable[[], str]
+    compare: Callable[[], list[str]] = list
     weak: bool = False
     """An earlier exit or a loop. Used only when nothing nearer explains the error."""
+    loop: bool = False
+    """Being inside a loop. The last thing to mention."""
+
+    @cached_property
+    def text(self) -> str:
+        return self.say()
+
+    @cached_property
+    def tested(self) -> tuple[str, ...]:
+        """Values it compares whose content the text doesn't reveal."""
+        return tuple(dict.fromkeys(self.compare()))
 
 
 def describe(test: ast.expr, holds: bool, *, weak: bool = False) -> Condition:
     """The condition as it stands when `test` is true (or false, when `holds` is False)."""
-    return Condition(code(_settle(test, holds)), tuple(dict.fromkeys(unknown_values(test, holds))), weak)
+    return Condition(lambda: code(_settle(test, holds)), lambda: unknown_values(test, holds), weak)
 
 
 def code(node: ast.AST, limit: int = 120) -> str:
