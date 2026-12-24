@@ -1,6 +1,6 @@
 # errlineup design (version 2)
 
-Status: approved after [review](DESIGN_REVIEW.md). Changes from draft 1 are tagged R1 to R16.
+Status: approved after [review](DESIGN_REVIEW.md). Changes from draft 1 are tagged R1 to R18.
 
 ## Problem
 
@@ -25,7 +25,7 @@ source files
     v
  questions --------->  witness.py     Ollama or OpenAI-compatible
     |                      ^
-    |  trial.py            |  controls.py: 12 questions the model must pass first
+    |  trial.py            |  controls.py: 24 questions the model must pass first
     v
  verdicts  --------->  store.py (SQLite cache and history)
     |
@@ -60,7 +60,7 @@ Uses `ast` only and never imports or runs your code.
 | Code | Meaning | Fails the build |
 | --- | --- | --- |
 | `silent` | Built-in exception or log call with no message. Overlaps with flake8-errmsg EM105 | yes |
-| `twin` | One fixed text for unrelated checks, and the text names none of them (R12) | yes |
+| `twin` | One fixed text for unrelated checks, and the text names none of them (R12) | when the text only says that something went wrong, such as "invalid input" (R18) |
 | `withheld` | The condition compares a value the message never mentions | with `--strict` |
 
 Two sites have the same cause when their nearest condition is the same text and they either say the same thing (R11) or sit in the same function, such as a log call followed by a raise. `withheld` only looks at comparisons where the value can't be known from the condition: `<`, `>`, `!=`, `not in`, `not isinstance`. A message that already states the limit is left alone. It never suggests a name that looks like a secret (R7).
@@ -70,7 +70,7 @@ Two sites have the same cause when their nearest condition is the same text and 
 - Four suspects: the true site and three decoys. Errors of the same type come first (R16), then those whose cards fit the message best. A site with the same cause or the same message is never used as a decoy, because that would make the question impossible.
 - Four rounds. The order is fixed by the site's fingerprint and rotated once per round, so every suspect stands in every position exactly once (R1).
 - Forced choice (R4). Pass mark 3 of 4.
-- Twins and silent errors are already proven, so no question is asked about them.
+- Silent errors, and twins that fail the build, are already proven. No question is asked about them.
 - Fewer than four distinct causes in a project means no lineup. It is reported as "not judged".
 
 ## Witnesses
@@ -82,7 +82,7 @@ A witness is anything with an `identity` and a `pick(question) -> letter` method
 | `ollama` (default) | `POST /api/chat` with a JSON schema that only allows A to D, temperature 0, fixed seed |
 | `openai` | `POST /v1/chat/completions`, for llama.cpp, LM Studio, vLLM and similar |
 
-Both must pass the same 12 control lineups first (R2). The control messages are clear but avoid the words used in the code, so a witness that only matches words is turned away (R13). Non-local hosts are refused without `--allow-remote` (R9).
+Both must first solve 21 of 24 control lineups (R2). These are real messages from packages that no model knows yet, and a strong reader placed every one of them blind (R17). A witness that only matches words is turned away (R13). Non-local hosts are refused without `--allow-remote` (R9).
 
 An answer is cached under a hash of the prompt version, the witness identity (with the model digest for Ollama) and the full question. Decoys are chosen by their cards alone, so editing one message only re-asks that message's four questions.
 

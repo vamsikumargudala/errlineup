@@ -34,3 +34,7 @@ The same tests were run on the reviewed commit ("Phase 5: end-to-end tests") and
 | CR-23 | handing on all arguments does not hide the text | 1 of 1 fail | 1 of 1 pass |
 | CR-24 | the label is the name python shows | 1 of 1 fail | 1 of 1 pass |
 | CR-25 | a library error without arguments may have its own text | 1 of 1 fail | 1 of 1 pass |
+| CR-26 | a card is not close because it mentions an error | 1 of 1 fail | 1 of 1 pass |
+| CR-26 | different messages get different suspects | 1 of 1 fail | 1 of 1 pass |
+| CR-27 | a model behind an openai style server is told not to think | 1 of 1 fail | 1 of 1 pass |
+| CR-27 | a model that takes no temperature can be asked | 1 of 1 fail | 1 of 1 pass |

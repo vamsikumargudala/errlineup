@@ -1,10 +1,10 @@
 # Design review
 
-Reviewer: Claude, reviewing its own draft 1. Date: 24 December 2026.
+Reviewer: Claude, reviewing its own draft 1. Dates: 24 and 25 December 2026.
 
 To keep a self-review honest, claims were checked against real code where possible. The sample is 19 installed packages from PyPI (requests, click, flask, httpx, fastapi, starlette, urllib3, werkzeug, jinja2, pydantic, rich, typer, uvicorn, marshmallow, celery, langgraph, langchain-core, boto3, botocore) with 3,615 `raise` statements.
 
-Outcome: **draft 1 rejected**. Ten changes are required, listed as R1 to R10. One suspected problem (R11) turned out to be wrong and the draft's rule stays. R12 to R16 were found later, while building.
+Outcome: **draft 1 rejected**. Ten changes are required, listed as R1 to R10. One suspected problem (R11) turned out to be wrong and the draft's rule stays. R12 to R18 were found later, while building and testing.
 
 ## Changes required
 
@@ -16,7 +16,7 @@ Two right answers out of three is a pass in the draft. With four suspects, pure 
 ### R2. A weak model would blame good messages
 Small local models are often bad at this task. The draft would report their confusion as if your messages were at fault. This is the most serious flaw, because the tool would look as if it worked.
 
-**Change:** qualify the model first. It gets 12 control lineups whose messages are clear, and must get 9 right. A guesser manages that 0.04% of the time, and a reader who is right 90% of the time passes 97% of the time. A model that fails is refused, and no verdicts are given.
+**Change:** qualify the model first. It gets 12 control lineups whose messages are clear, and must get 9 right. A guesser manages that 0.04% of the time, and a reader who is right 90% of the time passes 97% of the time. A model that fails is refused, and no verdicts are given. (R17 replaced these controls and numbers.)
 
 ### R3. The prompt leaks what a real reader wouldn't have
 The draft shows `invalid port {port}`. The variable name is a hint that nobody sees in production.
@@ -81,7 +81,7 @@ The same exercise found three scanner bugs, all fixed with tests:
 ### R13. The controls were too easy, and one witness wasn't a reader
 Version 2 of the design had a third witness, `words`, which picked the card sharing the most words with the message. It passed 10 of 12 controls, then missed 44 of 56 messages in requests and 188 of 290 in botocore. Many of those are fine, such as "You can only send PreparedRequests." It would have blamed good messages, which is exactly what R2 exists to stop.
 
-**Change:** the control messages were rewritten so they are clear but share few words with the code. Word matching now scores 4 of 12. The `words` witness is gone from the product and lives in the tests, where it must be refused. People without a model can still use `scan` and play the lineups themselves.
+**Change:** the control messages were rewritten so they are clear but share few words with the code. Word matching then scored 4 of 12. The `words` witness is gone from the product and lives in the tests, where it must be refused. People without a model can still use `scan` and play the lineups themselves.
 
 ### R14. Messages that are all run-time value can't be judged
 `raise InvalidURL(exc)` shows whatever `exc` says. The draft judged it by its type name alone, which is unfair. These are now "not judged": 545 of 3,136 sites in the sample.
@@ -96,6 +96,18 @@ A blind trial (see [FIELD_TEST.md](FIELD_TEST.md)) replaced real messages with "
 
 **Change:** decoys of the same type come first. In two fresh blind samples, vague messages with a built-in type fell from 54% to 36%, while 39 of 40 real messages were still identified. Guessing gives 25%.
 
+### R17. The controls were still too easy
+The first real model that passed proved it. Qwen3 0.6B solved 9 of the 12 controls, which was enough, and then called 4 of 13 good messages in the sample shop unclear. In the blind trial it placed 16 of 40 real messages, where a strong reader placed 39. The controls had been written by hand to be clear, and that made them easier than real code.
+
+**Change:** the controls are now 24 real messages, drawn at random from those that a strong reader placed in the last sample of the blind trial. Their packages are younger than any model tested here, so nobody can know them by heart. The pass mark is 21. All four small models that could be tried are turned away. The best of them, Gemma 4 E2B, gets 19 and placed only 21 of 40 messages from well-known libraries.
+
+### R18. Half of the twins were fine
+`twin` fired 143 times in 197 packages it had never seen. Of 16 read at random, 6 hid different causes. The other 10 state one clear fact that the code checks in more than one way, such as "Call reset() before starting a new episode." A rule that fails builds has to be better than that.
+
+**Change:** a twin only fails the build when its text merely says that something went wrong, such as "Invalid controls file" for 8 different reasons. The others are advice, and a model may judge them like any other message. That leaves 41 failing twins. Of 22 read at random, 13 hide different causes. In the 19 sample packages it leaves 4, and all of them need work.
+
+Two finer rules were tried and dropped. Treating checks as one when the first contains or implies the second removed only 5 or 6 of 154 twins, and two of those were real.
+
 ## Checked and kept
 
 ### R11. "Same message, same condition" counts as one cause
@@ -107,5 +119,5 @@ The data says otherwise. The sample has 36 cases where differently named functio
 
 - **Prompt injection.** Scanned code could contain text aimed at the model. The model can only return a letter, so the worst case is a wrong score. No tool is called and nothing is executed.
 - **Path conditions are approximate.** The scanner reads the enclosing `if`, `except`, `match` and early exits. It does not evaluate the program.
-- **Vague messages can pass.** A witness that guesses passes 1 in 20. A strong reader passes more, because it can judge what is plausible: 16 of 44 in the [field test](FIELD_TEST.md). An earlier version of this page only gave the first number, which was misleading.
+- **Vague messages can pass.** A witness that guesses passes 1 in 20. A strong reader passes more, because it can judge what is plausible: 20 of 64 in the [field test](FIELD_TEST.md). An earlier version of this page only gave the first number, which was misleading.
 - **Python only.** Other languages need another scanner. The lineup itself doesn't care.

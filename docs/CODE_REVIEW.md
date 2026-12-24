@@ -6,7 +6,7 @@ A self-review is easy to wave through, so nothing here rests on opinion. A suspi
 
 ## Findings
 
-All 25 are fixed.
+All 27 are fixed.
 
 ### Wrong: the scanner claimed something Python doesn't do
 
@@ -34,6 +34,7 @@ All 25 are fixed.
 | CR-22 | An error that never leaves its function, because a handler catches its parent class, was reported anyway | reading |
 | CR-23 | A class that hands on `*args, **kwargs` hid its text. That includes nearly every error in `requests` | comparing real output |
 | CR-25 | A library's error raised without arguments was judged on its name alone, although it may show a text of its own | checking real classes |
+| CR-26 | The suspects weren't chosen fairly. The word "error" made every card that mentions a raised error look close to any `ValueError`, and the same four suspects kept turning up together | reading real lineups |
 
 ### Crashed or misbehaved
 
@@ -47,8 +48,9 @@ All 25 are fixed.
 | CR-14 | Ctrl+C during `scan` talked about saved answers that don't exist | reading |
 | CR-15 | `exclude = ["legacy"]` only worked at the top level | reading |
 | CR-16 | In the dashboard, a slow reply could replace the page you had moved to | reading, proven in a browser |
+| CR-27 | Through an OpenAI-compatible server, a thinking model took minutes per question and ran into the timeout. A hosted model that takes no `temperature` couldn't be used at all | running a real model |
 
-CR-17 to CR-25 come from a second round. A surviving mutant led to CR-17, and that showed a blind spot: random testing had covered message expressions, but not exception classes. That part of the scanner was rewritten as [`errortext.py`](../src/errlineup/errortext.py).
+CR-17 to CR-25 come from a second round. A surviving mutant led to CR-17, and that showed a blind spot: random testing had covered message expressions, but not exception classes. That part of the scanner was rewritten as [`errortext.py`](../src/errlineup/errortext.py). CR-26 and CR-27 turned up while testing real models, and so did a flaw in the design, R17 in the [design review](DESIGN_REVIEW.md). R18 came from reading what the tool says about 197 new packages.
 
 Also removed: a check for an exception method that doesn't exist (`with_suppress_context`), and a duplicate ignore check.
 
@@ -77,15 +79,16 @@ The 17 differences are in 5 classes: two were given nonsense arguments, one is a
 
 ## Would the tests notice a mistake?
 
-Small bugs were put into the code one at a time, 500 in each round and chosen at random. The tests ran after every single one.
+Small bugs were put into the code one at a time. The tests ran after every single one. In rounds 1 to 3 the places were chosen at random. Round 4 tried every place in the five files that changed last.
 
 | Round | Caught | What the survivors led to |
 | --- | --- | --- |
-| 1 | 404 (81%) | More tests |
-| 2, other places | 413 (83%) | More tests, and CR-17 |
-| 3, after the rewrite | 414 (83%) | More tests, and one correction for library mixins |
+| 1 | 404 of 500 (81%) | More tests |
+| 2, other places | 413 of 500 (83%) | More tests, and CR-17 |
+| 3, after the rewrite | 414 of 500 (83%) | More tests, and one correction for library mixins |
+| 4, lineups, findings and controls | 140 of 175 (80%) | Four more tests |
 
-Every survivor was read. Most change nothing a user could notice, such as cutting a text at 401 letters instead of 400. Those that could matter got a test. The suite grew from 450 to 758 tests this way.
+Every survivor was read. Most change nothing a user could notice, such as cutting a text at 401 letters instead of 400. Those that could matter got a test. The suite grew from 450 to 790 tests this way.
 
 ## Security
 
@@ -108,7 +111,7 @@ Every survivor was read. Most change nothing a user could notice, such as cuttin
 - What a library's own class shows is a guess: its HTTP status and first sentence.
 - The baseline remembers paths relative to the scanned folder, so scan the same folder each time.
 - An OpenAI-compatible server doesn't reveal which model it runs. Delete `.errlineup/` after swapping one.
-- Preparing lineups gets slow for very large projects: 7 minutes for 32,000 messages, against 1.4 seconds for 2,600. `scan` isn't affected.
+- Preparing lineups gets slow for very large projects: 109 seconds for 33,000 messages, against one second for 2,600. `scan` isn't affected.
 - Tested on Linux with Python 3.11 to 3.14. macOS and Windows are untested.
 - The Docker files were checked with `docker compose config`, but the image was never built, because the place where this was written can't reach Docker Hub.
-- No capable open model could be downloaded there either. A real Ollama server was tested with a 135M model, which was turned away as it should be (2 of 12). Verdicts from a real, qualified model haven't been seen yet.
+- Large open models couldn't be downloaded there either. Four small ones were tried on real servers, and all of them were turned away as they should be. So verdicts from an open model that passes haven't been seen yet, see the [field test](FIELD_TEST.md).

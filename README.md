@@ -8,9 +8,9 @@ errlineup finds those messages before you need them. It works like a police line
 
 ![The dashboard with sample data: five figures against a height chart show how many messages were recognised](docs/dashboard.png)
 
-- **Runs on your machine.** The model runs in [Ollama](https://ollama.com) or any OpenAI-compatible server. Nothing leaves your computer unless you allow it.
+- **Runs on your machine.** The model runs in [Ollama](https://ollama.com) or any OpenAI-compatible server. Your code never leaves your computer unless you allow it.
 - **No dependencies.** Python 3.11 or newer and nothing else.
-- **Checks the model first.** A model that can't solve 12 clear control lineups isn't allowed to judge your messages.
+- **Checks the model first.** It has to solve 21 of 24 control lineups before it may judge your messages. Small models don't get through, see [which model](#which-model).
 - **Useful without AI too.** `errlineup scan` needs no model and is fast enough for CI.
 
 ## Try it
@@ -19,9 +19,9 @@ errlineup finds those messages before you need them. It works like a police line
 pip install git+https://github.com/vamsikumargudala/errlineup
 
 errlineup scan src                         # no AI needed
-ollama pull qwen3:4b
-errlineup lineup src --model qwen3:4b      # ask a local model
-errlineup serve src                        # results, and a lineup you can play yourself
+errlineup serve src                        # play the lineups yourself
+ollama pull gemma4:12b
+errlineup lineup src --model gemma4:12b    # or let a local model play them
 ```
 
 This is the question a model gets. `errlineup show FILE:LINE` prints it for any of your messages:
@@ -46,12 +46,33 @@ shop/checkout.py:25  ValueError: unsupported currency
   taken for   In `charge`, when `amount <= 0`
 ```
 
+## Which model?
+
+As large as your machine allows. The entrance test takes a minute or two and tells you whether a model is good enough. If it isn't, you get no verdicts instead of bad ones.
+
+| Reader | Control lineups (needs 21 of 24) | Real messages placed |
+| --- | --- | --- |
+| A strong reader (Claude Opus 5.6) | the controls come from its blind trial | 78 of 80 |
+| Gemma 4 E2B, 2.6 GB | 19 | 49 of 80 |
+| Qwen3 0.6B | 15 | 38 of 80 |
+| Qwen2.5-Coder 1.5B | 14 | 38 of 80 |
+| SmolLM2 135M | 4 | 21 of 80 |
+
+No larger open model has been tried yet, because none could be downloaded where this was built. `gemma4:12b` (about 7 GB) is a guess: its small sibling misses the mark by two. If you try one, `python scripts/measure_model.py --model NAME` in a clone of this repository gives you the numbers for this table. Please [open an issue](https://github.com/vamsikumargudala/errlineup/issues) with them.
+
+A hosted model works too, if you are fine with sending parts of your code there:
+
+```bash
+export ERRLINEUP_API_KEY=...
+errlineup lineup src --api openai --url https://your-provider.example --model NAME --allow-remote
+```
+
 ## What `scan` finds without AI
 
 | Finding | Meaning | Fails the build |
 | --- | --- | --- |
 | `silent` | A built-in exception or log call with no message at all | yes |
-| `twin` | The same fixed text for unrelated checks, and it names none of them | yes |
+| `twin` | The same fixed text for unrelated checks, and it names none of them | if the text only says that something went wrong, such as "invalid input" |
 | `withheld` | The code compares a value that the message never shows | only with `--strict` |
 
 A twin from real life: requests 2.34.2 says `URL has an invalid label.` when a host can't be encoded, and also when it starts with `*` or `.`.
@@ -84,7 +105,7 @@ exclude = ["legacy/", "*_pb2.py"]   # a name matches at any depth, a path from t
 logs = true                         # also read logger.error and logger.critical
 strict = false
 baseline = "errlineup-baseline.json"
-model = "qwen3:4b"
+model = "gemma4:12b"
 api = "ollama"                      # or "openai"
 url = "http://127.0.0.1:11434"
 ```
@@ -96,7 +117,7 @@ There is no setting for remote servers on purpose. A project you cloned must not
 ```bash
 export CODE=../my-project
 docker compose up -d
-docker compose exec ollama ollama pull qwen3:4b
+docker compose exec ollama ollama pull gemma4:12b
 docker compose run --rm lineup
 ```
 
@@ -104,9 +125,9 @@ Then open http://localhost:4774. Only your own machine can reach it.
 
 ## How far to trust it
 
-- **An unclear verdict is an opinion.** It comes from a model, so it never fails a build unless you pass `--strict`. Larger models judge better.
+- **An unclear verdict is an opinion.** It comes from a model, so it never fails a build unless you pass `--strict`.
 - **A clear verdict isn't proof.** A good reader can place some vague messages by judging what is plausible.
-- **It was tested on real code.** In a blind trial on 16 well-known libraries, a strong reader placed 39 of 40 real messages. With the text replaced by "invalid input", it placed 16 of 44, where guessing gives 11. So it rarely blames a good message, but it does miss some vague ones. The method, the raw answers and the limits are in [docs/FIELD_TEST.md](docs/FIELD_TEST.md).
+- **It was tested on code it had never seen.** In a blind trial on 60 packages published only weeks ago, a strong reader placed 39 of 40 real messages, but only 4 of 20 whose text had been replaced by "invalid input". Guessing gives 5. On well-known libraries it was 39 of 40 and 16 of 44, so some vague messages do slip through. The method, every question and every answer are in [docs/FIELD_TEST.md](docs/FIELD_TEST.md).
 - **Your code is read, not run.** The scanner follows `if`, `except`, `match`, loops, early exits and your own exception classes. It was compared with real Python on 1.7 million random errors and with the exception classes of 37 libraries. See the [code review](docs/CODE_REVIEW.md).
 - **Messages that can't be read from the code aren't judged.** `raise ValueError(str(exc))` shows whatever `exc` says, and a library's exception may bring its own text. They are counted and left alone.
 - **OpenAI-compatible servers have no model fingerprint.** If you swap the model but keep its name, delete `.errlineup/` so old answers aren't reused.
