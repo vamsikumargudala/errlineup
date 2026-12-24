@@ -75,6 +75,18 @@ def test_servers_without_structured_replies_are_asked_again_without_them():
         assert witness.pick(QUESTION) == QUESTION.answer
         assert witness.pick(QUESTION) == QUESTION.answer
         assert ["response_format" in b for _, _, b in ai.requests] == [True, False, False]
+        assert all(b["temperature"] == 0 for _, _, b in ai.requests), "only what was refused is left out"
+
+
+@m("P3.7")
+def test_models_that_take_no_temperature_are_asked_without_it():
+    with FakeAI(trouble="picky") as ai:
+        witness = OpenAIWitness("tiny", ai.url)
+        assert witness.pick(QUESTION) == QUESTION.answer
+        assert witness.pick(QUESTION) == QUESTION.answer
+        sent = [body.keys() & {"temperature", "seed", "response_format"} for _, _, body in ai.requests]
+    everything, no_temperature = {"temperature", "seed", "response_format"}, {"seed", "response_format"}
+    assert sent == [everything, no_temperature, {"response_format"}, {"response_format"}]
 
 
 @m("P3.7")

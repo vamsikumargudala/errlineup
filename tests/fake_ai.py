@@ -81,6 +81,9 @@ class FakeAI:
                 trouble = outer.trouble
                 if trouble == "no think" and "think" in body:
                     self.reply({"error": '"tiny" does not support "think"'}, 400)
+                elif trouble == "picky" and body.keys() & {"temperature", "seed"}:
+                    name = "temperature" if "temperature" in body else "seed"
+                    self.reply({"error": {"message": f"Unsupported parameter: '{name}'"}}, 400)
                 elif trouble == "no schema" and "response_format" in body:
                     self.reply({"error": "response_format is not supported"}, 400)
                 elif trouble == "crash":

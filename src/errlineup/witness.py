@@ -100,9 +100,11 @@ class OpenAIWitness:
                            api_key=os.environ.get(API_KEY_VARIABLE))
         self._url = url
         self._extra: dict[str, Any] = {
+            "temperature": 0,
+            "seed": 7,
             "response_format": {"type": "json_schema",
                                 "json_schema": {"name": "pick", "strict": True,
-                                                "schema": SCHEMA | {"additionalProperties": False}}}
+                                                "schema": SCHEMA | {"additionalProperties": False}}},
         }
 
     @property
@@ -110,18 +112,25 @@ class OpenAIWitness:
         return f"openai:{self.model}@{self._url}"
 
     def pick(self, question: Question) -> str | None:
-        body = {"model": self.model, "temperature": 0, "seed": 7, "messages": _chat(question)}
-        try:
-            reply = self._http.call("/v1/chat/completions", body | self._extra)
-        except _Refused:
-            if not self._extra:
-                raise
-            self._extra = {}  # this server doesn't support structured replies
-            reply = self._http.call("/v1/chat/completions", body)
+        body = {"model": self.model, "messages": _chat(question)}
+        while True:
+            try:
+                reply = self._http.call("/v1/chat/completions", body | self._extra)
+                break
+            except _Refused as exc:
+                self._leave_out(exc)
         try:
             return read_letter(reply["choices"][0]["message"]["content"])
         except (KeyError, IndexError, TypeError):
             return None
+
+    def _leave_out(self, refusal: _Refused) -> None:
+        """Some models take no temperature, and some servers no structured replies. We can do without both."""
+        named = {name for name in self._extra if name in str(refusal)}
+        unwanted = named or self._extra.keys() & {"response_format"}  # not every server says what it disliked
+        if not unwanted:
+            raise refusal
+        self._extra = {name: value for name, value in self._extra.items() if name not in unwanted}
 
 
 def read_letter(reply: object) -> str | None:
