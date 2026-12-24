@@ -88,13 +88,8 @@ def _unrelated(checks: list[str]) -> int:
     return len(groups)
 
 
-def only_a_value(site: Site) -> bool:
-    """The text is all run-time value, so two of these may well read differently."""
-    return site.message is not None and not any(c.isalnum() for c in site.message.replace(VALUE, ""))
-
-
 def _withheld(site: Site) -> Finding | None:
-    if site.silent or site.dynamic or only_a_value(site) or not site.tested:
+    if site.silent or site.dynamic or not site.tested:
         return None
     if any(_covers(shown, tested) for shown in site.mentioned for tested in site.tested):
         return None

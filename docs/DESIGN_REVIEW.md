@@ -4,7 +4,7 @@ Reviewer: Claude, reviewing its own draft 1. Date: 24 December 2026.
 
 To keep a self-review honest, claims were checked against real code where possible. The sample is 19 installed packages from PyPI (requests, click, flask, httpx, fastapi, starlette, urllib3, werkzeug, jinja2, pydantic, rich, typer, uvicorn, marshmallow, celery, langgraph, langchain-core, boto3, botocore) with 3,615 `raise` statements.
 
-Outcome: **draft 1 rejected**. Ten changes are required, listed as R1 to R10. One suspected problem (R11) turned out to be wrong and the draft's rule stays. R12 was found later, while building.
+Outcome: **draft 1 rejected**. Ten changes are required, listed as R1 to R10. One suspected problem (R11) turned out to be wrong and the draft's rule stays. R12 to R15 were found later, while building.
 
 ## Changes required
 
@@ -77,6 +77,19 @@ The same exercise found three scanner bugs, all fixed with tests:
 - Errors built by a helper (`raise self.make_error()`) were called silent.
 - Exceptions that take a code first and a sentence second showed the code.
 - A subclass that overrides its parent's message template showed the parent's text. This one made botocore look terrible (21 extra findings) until it was fixed.
+
+### R13. The controls were too easy, and one witness wasn't a reader
+Version 2 of the design had a third witness, `words`, which picked the card sharing the most words with the message. It passed 10 of 12 controls, then missed 44 of 56 messages in requests and 188 of 290 in botocore. Many of those are fine, such as "You can only send PreparedRequests." It would have blamed good messages, which is exactly what R2 exists to stop.
+
+**Change:** the control messages were rewritten so they are clear but share few words with the code. Word matching now scores 4 of 12. The `words` witness is gone from the product and lives in the tests, where it must be refused. People without a model can still use `scan` and play the lineups themselves.
+
+### R14. Messages that are all run-time value can't be judged
+`raise InvalidURL(exc)` shows whatever `exc` says. The draft judged it by its type name alone, which is unfair. These are now "not judged": 545 of 3,136 sites in the sample.
+
+### R15. Rewording one message disturbed other lineups
+Decoys were ranked by their own messages as well as their cards, so editing one message could change another message's decoys and score.
+
+**Change:** rank decoys by their cards alone. A card is all the reader sees of a decoy, so this is also the more honest measure.
 
 ## Checked and kept
 

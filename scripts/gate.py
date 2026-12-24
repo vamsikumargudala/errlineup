@@ -53,12 +53,15 @@ def main() -> int:
     problems += [f"{results[n]['outcome']}: {n}" for n in not_passed]
 
     proof: dict[str, list[tuple[str, str]]] = {i: [] for i, _, _ in items}
+    broken: set[str] = set()
     for node, r in results.items():
         for mid in r["milestones"]:
             if mid not in proof:
                 problems.append(f"{node} claims {mid}, which is not in the plan")
             elif r["outcome"] == "passed":
                 proof[mid].append((r["kind"], node))
+            else:
+                broken.add(mid)
     wanted = [(i, p, t) for i, p, t in items if p <= phase]
     problems += [f"{i} has no passing test: {t}" for i, _, t in wanted if not proof[i]]
     for p in range(1, phase + 1):
@@ -68,7 +71,8 @@ def main() -> int:
     print(f"\nPhase {phase} gate")
     for i, p, text in wanted:
         if p == phase:
-            print(f"  [{'x' if proof[i] else ' '}] {i} {text}  ({len(proof[i])} tests)")
+            done = proof[i] and i not in broken
+            print(f"  [{'x' if done else ' '}] {i} {text}  ({len(proof[i])} passing tests)")
     if problems:
         print("\nGATE CLOSED")
         for line in problems:

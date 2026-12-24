@@ -30,15 +30,15 @@ How the gate works:
 
 ## Phase 3: lineup and AI witness
 
-- [ ] P3.1 A lineup holds four different causes, picks the closest decoys, and is the same on every run
-- [ ] P3.2 Each suspect stands in each position once, so a witness that always says the same letter scores exactly 1 of 4
-- [ ] P3.3 The pass mark is 3 of 4, and guessing reaches it about 5% of the time
-- [ ] P3.4 The question never contains a file name, a line number, the variable names behind `<value>`, or another suspect's message
-- [ ] P3.5 Only a clear A to D counts as an answer
-- [ ] P3.6 A witness that fails the control lineups gives no verdicts
-- [ ] P3.7 The Ollama and OpenAI-compatible adapters work over real HTTP, and every failure becomes a clear error
-- [ ] P3.8 Remote hosts are refused unless allowed
-- [ ] P3.9 A second run asks nothing, and editing one message re-asks only the lineups it appears in
+- [x] P3.1 A lineup holds four different causes, picks the closest decoys, and is the same on every run
+- [x] P3.2 Each suspect stands in each position once, so a witness that always says the same letter scores exactly 1 of 4
+- [x] P3.3 The pass mark is 3 of 4, and guessing reaches it about 5% of the time
+- [x] P3.4 The question never contains a file name, a line number, the variable names behind `<value>`, or another suspect's message
+- [x] P3.5 Only a clear A to D counts as an answer
+- [x] P3.6 A witness that fails the control lineups gives no verdicts
+- [x] P3.7 The Ollama and OpenAI-compatible adapters work over real HTTP, and every failure becomes a clear error
+- [x] P3.8 Remote hosts are refused unless allowed
+- [x] P3.9 A second run asks nothing, and editing one message re-asks only that message's four questions
 
 ## Phase 4: command line, dashboard, packaging
 

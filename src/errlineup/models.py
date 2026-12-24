@@ -32,7 +32,7 @@ class Site:
     """The nearest condition. Two sites with the same trigger fail for the same reason."""
     builtin: bool = False
     dynamic: bool = False
-    """The message is built somewhere the scanner can't follow, so it is never judged."""
+    """Every word of the message is only known at run time, so it is never judged."""
     tested: tuple[str, ...] = ()
     """Values the trigger compares, whose content a reader can't guess from the condition."""
     mentioned: tuple[str, ...] = ()

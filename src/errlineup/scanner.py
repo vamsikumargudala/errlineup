@@ -529,7 +529,7 @@ class _Walker:
             conditions=tuple(c.text for c in _shown(conditions)),
             trigger=" and ".join(c.text for c in nearest),
             builtin=builtin,
-            dynamic=bool(text and message and not text.has_words and builtin),
+            dynamic=bool(text and VALUE in text.text and not text.has_words),
             tested=tuple(dict.fromkeys(
                 n for c in nearest for n in c.tested if n.split(".")[0] not in self.modules)),
             mentioned=tuple(dict.fromkeys(names)),

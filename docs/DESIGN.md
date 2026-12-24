@@ -22,7 +22,7 @@ source files
     |
     |  lineup.py       truth + 3 most confusable others, 4 rotations
     v
- questions --------->  witness.py     Ollama, OpenAI-compatible, or word matching
+ questions --------->  witness.py     Ollama or OpenAI-compatible
     |                      ^
     |  trial.py            |  controls.py: 12 questions the model must pass first
     v
@@ -46,7 +46,7 @@ source files
 
 Uses `ast` only and never imports or runs your code.
 
-**Messages.** Literals, f-strings, `%`, `.format()`, `+`, `msg = ...` before the raise, `+=`, module constants, `detail=`/`message=` keywords, and messages set inside the project's own exception classes (R5). Values become `<value>` (R3). A message with no fixed words and only a built-in type is "dynamic": it is counted and not judged.
+**Messages.** Literals, f-strings, `%`, `.format()`, `+`, `msg = ...` before the raise, `+=`, module constants, `detail=`/`message=` keywords, and messages set inside the project's own exception classes (R5). Values become `<value>` (R3). A message whose words are all run-time values, such as `ValueError(str(exc))`, is "dynamic": it is counted and not judged.
 
 **Conditions.** Enclosing `if`/`elif`/`else`, `while`, `match`, `except`, `for ... else`, and `assert`. If there are none, earlier exits in the function are used: "none of these was true: ...".
 
@@ -64,7 +64,7 @@ Two sites have the same cause when their nearest condition is the same text and 
 
 ## Lineup
 
-- Four suspects: the true site and the three other sites whose words are closest to the message. Sites with the same cause are never used as decoys.
+- Four suspects: the true site and the three other sites whose cards fit the message best. A site with the same cause or the same message is never used as a decoy, because that would make the question impossible.
 - Four rounds. The order is fixed by the site's fingerprint and rotated once per round, so every suspect stands in every position exactly once (R1).
 - Forced choice (R4). Pass mark 3 of 4.
 - Twins and silent errors are already proven, so no question is asked about them.
@@ -72,17 +72,16 @@ Two sites have the same cause when their nearest condition is the same text and 
 
 ## Witnesses
 
-A witness is anything with a name and a `pick(question) -> letter` method.
+A witness is anything with an `identity` and a `pick(question) -> letter` method.
 
 | Witness | How |
 | --- | --- |
 | `ollama` (default) | `POST /api/chat` with a JSON schema that only allows A to D, temperature 0, fixed seed |
 | `openai` | `POST /v1/chat/completions`, for llama.cpp, LM Studio, vLLM and similar |
-| `words` | Word overlap, no AI. A rough stand-in when no model is available |
 
-All of them must pass the same 12 control lineups first (R2). Non-local hosts are refused without `--allow-remote` (R9).
+Both must pass the same 12 control lineups first (R2). The control messages are clear but avoid the words used in the code, so a witness that only matches words is turned away (R13). Non-local hosts are refused without `--allow-remote` (R9).
 
-An answer is cached under a hash of the prompt version, the witness identity (with the model digest for Ollama) and the full question. Editing one message only re-asks the lineups it appears in.
+An answer is cached under a hash of the prompt version, the witness identity (with the model digest for Ollama) and the full question. Decoys are chosen by their cards alone, so editing one message only re-asks that message's four questions.
 
 ## Commands
 
