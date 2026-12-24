@@ -20,7 +20,8 @@ class Analysis:
 
     @property
     def twins(self) -> list[Site]:
-        return [s for f in self.findings if f.code == "twin" for s in f.sites]
+        """Messages that nobody can place, so there is no need to ask."""
+        return [s for f in self.findings if f.code == "twin" and f.fails for s in f.sites]
 
     def path(self, file: str) -> str:
         """A file's path as seen from where the command was run, so editors and CI can open it."""

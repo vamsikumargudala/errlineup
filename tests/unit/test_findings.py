@@ -1,6 +1,7 @@
 import pytest
 from helpers import sites_in
 
+from errlineup.analysis import analyse
 from errlineup.conditions import is_sensitive
 from errlineup.findings import find
 from errlineup.wording import names_the_cause, similarity, words
@@ -20,6 +21,13 @@ def codes(tmp_path, body, args="value, mode, port, limit, token, seen, name"):
 @pytest.mark.parametrize("body", ["raise ValueError", "raise ValueError()", 'raise ValueError("")', 'logger.error("")'])
 def test_silent(tmp_path, body):
     assert codes(tmp_path, body) == ["silent"]
+
+
+@pytest.mark.parametrize(("body", "detail"), [
+    ("raise ValueError", "A reader only sees `ValueError`."), ('logger.error("")', "This log line has no text.")])
+def test_silent_says_what_a_reader_sees(tmp_path, body, detail):
+    finding, = find(sites_in(tmp_path, main=f"def f():\n    {body}\n"))
+    assert finding.detail == detail
 
 
 @m("P2.6")
@@ -74,10 +82,30 @@ def test_same_text_that_is_not_a_twin(tmp_path, first, second, text, why_fine):
 
 
 @m("P2.6")
-@pytest.mark.parametrize(("text", "twin"), [("the port is no good", False), ("this is no good", True)])
+@pytest.mark.parametrize(("text", "twin"), [("the port is wrong", False), ("this is wrong", True)])
 def test_a_text_that_names_one_of_two_checks_is_not_a_twin(tmp_path, text, twin):
     body = f'if port:\n    raise ValueError("{text}")\nif mode:\n    raise ValueError("{text}")'
     assert codes(tmp_path, body) == (["twin"] if twin else [])
+
+
+@m("P2.6")
+@pytest.mark.parametrize(
+    ("text", "fails"),
+    [("invalid input", True), ("REQUEST_FAILED", True), ("something went wrong", True), ("bad config", True),
+     ("the file is empty", False), ("call reset() first", False), ("too_large", False)],
+)
+def test_only_a_twin_that_leaves_open_what_is_wrong_fails_the_build(tmp_path, text, fails):
+    body = f'if mode:\n    raise V("{text}")\nif port.ready:\n    raise V("{text}")'
+    finding, = find(sites_in(tmp_path, main="def f(mode, port):\n" + "\n".join("    " + x for x in body.splitlines())))
+    assert (finding.code, finding.fails) == ("twin", fails)
+    assert ("Fine if" in finding.advice) is not fails
+
+
+def test_a_twin_that_states_a_fact_can_still_be_judged(tmp_path):
+    (tmp_path / "main.py").write_text("def f(a, b):\n" + "".join(
+        f"    if {check}:\n        raise V('{text}')\n" for check, text in
+        [("a.x", "not now"), ("b.y", "not now"), ("a.z", "bad config"), ("b.v", "bad config"), ("a.w", "")]))
+    assert {s.message for s in analyse(tmp_path).twins} == {"bad config"}
 
 
 @m("P2.6")
@@ -136,6 +164,24 @@ def test_showing_the_source_of_a_value_is_enough(tmp_path):
     body = "count = len(name)\nif count > limit:\n    raise ValueError(f\"{X} is too long\")"
     assert codes(tmp_path, body.replace("{X}", "{name}")) == []
     assert codes(tmp_path, body.replace("{X}", "{mode}")) == ["withheld"]
+
+
+@m("P2.6")
+def test_the_source_is_followed_through_several_steps(tmp_path):
+    body = "m = mode.strip()\nm = ALIASES.get(m, m)\nif m not in MODES:\n    raise ValueError(f\"no mode {X}\")"
+    assert codes(tmp_path, body.replace("{X}", "{mode}")) == []
+    assert codes(tmp_path, body.replace("{X}", "{name}")) == ["withheld"]
+
+
+@m("P2.6")
+@pytest.mark.parametrize(
+    ("test", "shown", "expected"),
+    [("self.radius < 0", "radius", []), ("radius < 0", "self.radius", []), ("self.radius < 0", "width", ["withheld"]),
+     ("a.ndim != 2", "a.shape", []), ("a.size < 2", "a.shape", []), ("a.ndim != 2", "b.shape", ["withheld"]),
+     ("a.width != 2", "a.shape", ["withheld"]), ("self.radius < 0", "self", []), ("self.a.ndim != 2", "a.shape", [])],
+)
+def test_the_same_value_under_another_name(tmp_path, test, shown, expected):
+    assert codes(tmp_path, f'if {test}:\n    raise ValueError(f"no good: {{{shown}}}")', "self, a, b, radius, width") == expected
 
 
 @m("P2.6")

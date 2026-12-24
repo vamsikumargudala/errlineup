@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 from .conditions import is_sensitive
 from .models import VALUE, Site
-from .wording import names_the_cause, similarity
+from .wording import names_the_cause, says_it_failed, similarity
 
 Code = Literal["silent", "twin", "withheld"]
 
@@ -25,8 +25,12 @@ class Finding:
 
     @property
     def fails(self) -> bool:
-        """`withheld` is advice. The other two fail the build."""
-        return self.code != "withheld"
+        """Whether this fails the build. Everything else is advice.
+
+        Three checks behind "invalid input" leave the reader in the dark. Three checks behind "the file is
+        empty" may all mean just that, so whether they should differ is for a person to decide.
+        """
+        return self.code == "silent" or (self.code == "twin" and says_it_failed(self.sites[0].message or ""))
 
     @property
     def fingerprint(self) -> str:
@@ -61,8 +65,8 @@ def _silent(site: Site) -> Finding:
 def _twins(sites: Sequence[Site]) -> list[Finding]:
     """One fixed text for unrelated checks, where the text doesn't say what was checked.
 
-    The rule fails builds, so it stays quiet whenever the message might be good enough. "END cannot be a
-    start node" may come from two checks and still be clear. A text with a run-time value may well differ
+    It stays quiet whenever the message is likely to be good enough. "END cannot be a start node" may come
+    from two checks and still be clear. A text with a run-time value may well differ
     each time. A sync and an async copy of one check are one check. A bare "404" speaks for itself.
     """
     groups: dict[str, list[Site]] = defaultdict(list)
@@ -77,7 +81,10 @@ def _twins(sites: Sequence[Site]) -> list[Finding]:
         unexplained = [c for c in checks if not names_the_cause(said, c)]
         if _unrelated(unexplained) > 1:
             detail = f"{len(checks)} different checks show this exact text, and it names none of them."
-            found.append(Finding("twin", tuple(group), detail, "Say in each message which check failed."))
+            advice = "Say in each message which check failed."
+            if not says_it_failed(group[0].message or ""):
+                advice = "Fine if they all mean the same to a reader. If not, say which check failed."
+            found.append(Finding("twin", tuple(group), detail, advice))
     return found
 
 
@@ -112,4 +119,9 @@ def _states_a_limit(site: Site) -> bool:
 
 
 def _covers(shown: str, tested: str) -> bool:
-    return shown == tested or shown.startswith(tested + ".") or tested.startswith(shown + ".")
+    """`path` tells about `path.name`, `radius` about `self.radius`, and `a.shape` about `a.ndim`."""
+    if shown == tested or shown.startswith(tested + ".") or tested.startswith(shown + "."):
+        return True
+    shown, tested = shown.removeprefix("self."), tested.removeprefix("self.")
+    array, _, last = shown.rpartition(".")
+    return shown == tested or (last == "shape" and tested in (f"{array}.ndim", f"{array}.size"))

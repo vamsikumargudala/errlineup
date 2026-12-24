@@ -66,7 +66,7 @@ function headline(r) {
   if (!r.messages) return ["No error messages found", "Nothing in this folder raises or logs an error."];
   if (!t) {
     return [`No model has judged these ${count(r.messages, "message")} yet`,
-      "Run `errlineup lineup --model qwen3:4b` with any model you have in Ollama, or take the stand yourself."];
+      "Run `errlineup lineup --model gemma4:12b` with any model you have in Ollama, or take the stand yourself."];
   }
   if (!t.qualified) {
     return [`${modelName(t)} can't judge these messages`,
@@ -176,7 +176,7 @@ function renderResults() {
   const folds = [];
   if (more.length) {
     folds.push(fold(`${count(more.length, "message")} could say more`,
-      "The code compares a value that the message leaves out.", more.map(findingEntry)));
+      "Advice. A scan doesn't fail on these.", more.map(findingEntry)));
   }
   if (r.trial && r.trial.unjudged.length) {
     folds.push(fold(`${count(r.trial.unjudged.length, "message")} not judged`, null, r.trial.unjudged.map((u) =>

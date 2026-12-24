@@ -19,11 +19,12 @@ _FILLER = set(
 )
 
 # Words that say something failed without saying what.
-_VAGUE = set(
-    "argument bad data error exception fail failed failure illegal incorrect input invalid issue malformed "
-    "object occurred operation parameter problem something type unable unexpected unknown unsupported value "
-    "wrong went".split()
+_FAILURE = set(
+    "bad error exception fail failed failure illegal incorrect invalid issue malformed problem unable "
+    "unexpected unknown unsupported wrong".split()
 )
+# Words that could be about anything.
+_ANYTHING = set("argument data input object occurred operation parameter something type value went".split())
 
 
 @lru_cache(maxsize=65536)
@@ -39,7 +40,12 @@ def words(text: str) -> frozenset[str]:
 @lru_cache(maxsize=65536)
 def telling_words(text: str) -> frozenset[str]:
     """Like `words`, without the ones that only say "it failed"."""
-    return words(text) - _VAGUE_STEMS
+    return words(text) - _FAILURE_STEMS - _ANYTHING_STEMS
+
+
+def says_it_failed(message: str) -> bool:
+    """True when the message uses a word such as "invalid", which leaves open what is wrong."""
+    return bool(words(message) & _FAILURE_STEMS)
 
 
 def names_the_cause(message: str, condition: str) -> bool:
@@ -71,4 +77,5 @@ def _stem(word: str) -> str:
     return word
 
 
-_VAGUE_STEMS = frozenset(_stem(w) for w in _VAGUE)
+_FAILURE_STEMS = frozenset(_stem(w) for w in _FAILURE)
+_ANYTHING_STEMS = frozenset(_stem(w) for w in _ANYTHING)

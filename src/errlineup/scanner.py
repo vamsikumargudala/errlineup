@@ -50,6 +50,8 @@ INTERESTING = re.compile(r"\b(?:raise|assert|error|critical|fatal)\b")
 """Every error the scanner reports has one of these words on one of its lines."""
 IGNORE_COMMENT = re.compile(r"#\s*errlineup:\s*ignore\b")
 MAX_CONDITIONS = 4
+MOST_NAMES = 20
+"""How many of the variables behind a value are remembered."""
 
 
 @dataclass(frozen=True)
@@ -397,7 +399,10 @@ class _Walker:
             env.pop(name, None)
             return
         if name and value is not None:
-            env[name] = render(value, env)
+            text = render(value, env)
+            # `metric` stays behind `m`, even after `m = metric.strip()` and `m = ALIASES.get(m, m)`.
+            behind = [n for used in text.names if (known := env.get(used.split(".")[0])) for n in known.names]
+            env[name] = replace(text, names=tuple(dict.fromkeys([*text.names, *behind]))[:MOST_NAMES])
             return
         if (isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name)
                 and node.target.id not in self.shared):
