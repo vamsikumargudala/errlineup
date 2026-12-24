@@ -19,14 +19,14 @@ How the gate works:
 
 ## Phase 2: scanner and findings without AI
 
-- [ ] P2.1 Reads every message form in the design, including `msg = ...; raise X(msg)`
-- [ ] P2.2 Resolves messages set inside the project's own exception classes, across files
-- [ ] P2.3 Works out the condition for if, elif, else, except, match, for-else, assert and early exits
-- [ ] P2.4 Skips errors that never reach a reader, test files, and ignored lines
-- [ ] P2.5 Reads log calls and skips the ones that print a traceback
-- [ ] P2.6 Reports silent, twin and withheld correctly, and never suggests a sensitive name
-- [ ] P2.7 A file that can't be parsed is reported and doesn't stop the scan
-- [ ] P2.8 On the sample shop project, finds exactly the planted problems and nothing else
+- [x] P2.1 Reads every message form in the design, including `msg = ...; raise X(msg)`
+- [x] P2.2 Resolves messages set inside the project's own exception classes, across files
+- [x] P2.3 Works out the condition for if, elif, else, except, match, for-else, assert and early exits
+- [x] P2.4 Skips errors that never reach a reader, test files, and ignored lines
+- [x] P2.5 Reads log calls and skips the ones that print a traceback
+- [x] P2.6 Reports silent, twin and withheld correctly, and never suggests a sensitive name
+- [x] P2.7 A file that can't be parsed is reported and doesn't stop the scan
+- [x] P2.8 On the sample shop project, finds exactly the planted problems and nothing else
 
 ## Phase 3: lineup and AI witness
 

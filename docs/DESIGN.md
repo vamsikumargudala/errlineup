@@ -56,11 +56,11 @@ Uses `ast` only and never imports or runs your code.
 
 | Code | Meaning | Fails the build |
 | --- | --- | --- |
-| `silent` | Built-in exception or log call with no message | yes |
-| `twin` | One statement, two or more different causes | yes |
+| `silent` | Built-in exception or log call with no message. Overlaps with flake8-errmsg EM105 | yes |
+| `twin` | One fixed text for unrelated checks, and the text names none of them (R12) | yes |
 | `withheld` | The condition compares a value the message never mentions | with `--strict` |
 
-Two sites have the same cause when their nearest condition is the same text and they either say the same thing (R11) or sit in the same function, such as a log call followed by a raise. `withheld` only looks at comparisons where the value can't be known from the condition: `<`, `>`, `!=`, `not in`, `not isinstance`. It never suggests a name that looks like a secret (R7).
+Two sites have the same cause when their nearest condition is the same text and they either say the same thing (R11) or sit in the same function, such as a log call followed by a raise. `withheld` only looks at comparisons where the value can't be known from the condition: `<`, `>`, `!=`, `not in`, `not isinstance`. A message that already states the limit is left alone. It never suggests a name that looks like a secret (R7).
 
 ## Lineup
 

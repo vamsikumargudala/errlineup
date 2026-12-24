@@ -1,0 +1,713 @@
+"""Find every place that raises or logs an error. Reads source with `ast` and never runs it."""
+
+from __future__ import annotations
+
+import ast
+import builtins
+import fnmatch
+import http
+import os
+import re
+import warnings
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from .conditions import Condition, code, describe, exception_name
+from .messages import Env, Text, dotted, names_in, percent, render, tidy
+from .models import VALUE, Kind, Site
+
+SKIP_FOLDERS = {".git", ".hg", ".svn", ".venv", "venv", "node_modules", "__pycache__", ".tox", ".nox",
+                ".eggs", "site-packages", ".mypy_cache", ".ruff_cache", ".pytest_cache"}
+SKIP_TOP_FOLDERS = {"build", "dist"}
+TEST_FOLDERS = {"test", "tests"}
+
+# These signal control flow, so nobody ever reads them as an error.
+SIGNALS = {"NotImplementedError", "StopIteration", "StopAsyncIteration", "GeneratorExit", "KeyboardInterrupt",
+           "CancelledError"}
+QUIET_WITHOUT_TEXT = {"SystemExit", "EOFError", "Exit", "Abort"}
+# Built-ins raised bare in other dunder methods are how Python protocols work.
+ORDINARY_DUNDERS = {"__init__", "__new__", "__call__", "__enter__", "__exit__", "__aenter__", "__aexit__",
+                    "__post_init__"}
+LOG_LEVELS = {"error", "critical", "fatal"}
+LOGGER_NAME = re.compile(r"^_*(log|logger|logging)$", re.I)
+TEXT_KEYWORDS = ("detail", "message", "msg", "reason", "description", "error", "title", "text")
+TEXT_ATTRIBUTES = ("message", "detail", "default_detail", "default_message", "msg", "description")
+IGNORE_COMMENT = re.compile(r"#\s*errlineup:\s*ignore\b")
+MAX_CONDITIONS = 4
+
+
+@dataclass(frozen=True)
+class Problem:
+    """A file that couldn't be scanned."""
+
+    file: str
+    line: int
+    reason: str
+
+
+@dataclass
+class ScanResult:
+    sites: list[Site] = field(default_factory=list)
+    problems: list[Problem] = field(default_factory=list)
+    files: int = 0
+
+
+@dataclass(frozen=True)
+class _Class:
+    """An exception class defined in the project."""
+
+    node: ast.ClassDef
+    file: str
+    constants: Env
+
+
+@dataclass(frozen=True)
+class _Handler:
+    names: tuple[str, ...]
+    """Empty for a bare `except:`."""
+    surfaces: bool
+    """It re-raises, uses the caught error, or prints its traceback."""
+
+
+@dataclass(frozen=True)
+class _Place:
+    """Where the walker currently is."""
+
+    function: str = ""
+    dunder: bool = False
+    conditions: tuple[Condition, ...] = ()
+    handlers: tuple[tuple[_Handler, ...], ...] = ()
+
+    def when(self, condition: Condition) -> _Place:
+        """Enter a condition. A strong one replaces earlier exits and loops, which now matter less."""
+        if condition.weak:
+            return replace(self, conditions=(*self.conditions, condition))
+        kept = tuple(c for c in self.conditions if not c.weak)
+        return replace(self, conditions=(*kept, condition))
+
+
+def scan(root: str | Path, *, exclude: Sequence[str] = (), logs: bool = True) -> ScanResult:
+    """Scan a folder or a single file."""
+    base = Path(root)
+    if not base.exists():
+        raise FileNotFoundError(f"no such file or folder: {base}")
+    result = ScanResult()
+    parsed: list[tuple[str, ast.Module, list[str]]] = []
+    for path in _python_files(base, exclude):
+        name = path.name if base.is_file() else path.relative_to(base).as_posix()
+        result.files += 1
+        try:
+            source = path.read_bytes()
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                tree = ast.parse(source)
+            parsed.append((name, tree, source.decode("utf-8", "replace").splitlines()))
+        except SyntaxError as exc:
+            result.problems.append(Problem(name, exc.lineno or 1, f"syntax error: {exc.msg}"))
+        except (OSError, ValueError, RecursionError) as exc:
+            result.problems.append(Problem(name, 1, f"can't read the file: {exc}"))
+
+    classes: dict[str, list[_Class]] = {}
+    constants = {name: _module_constants(tree) for name, tree, _ in parsed}
+    for name, tree, _ in parsed:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                classes.setdefault(node.name, []).append(_Class(node, name, constants[name]))
+    for name, tree, lines in parsed:
+        walker = _Walker(name, lines, classes, constants[name], logs, _imported_modules(tree))
+        try:
+            walker.block(tree.body, _Place(), dict(constants[name]))
+        except RecursionError:
+            result.problems.append(Problem(name, 1, "the code is nested too deeply to follow"))
+            continue
+        result.sites += walker.sites
+    result.sites.sort(key=lambda s: (s.file, s.line))
+    return result
+
+
+def _python_files(base: Path, exclude: Sequence[str]) -> Iterator[Path]:
+    if base.is_file():
+        yield base
+        return
+    for folder, subfolders, files in os.walk(base):
+        here = Path(folder)
+        relative = here.relative_to(base)
+        subfolders[:] = sorted(
+            d for d in subfolders
+            if d not in SKIP_FOLDERS | TEST_FOLDERS
+            and not (here == base and d in SKIP_TOP_FOLDERS)
+            and not (here / d / "pyvenv.cfg").exists()
+            and not _excluded((relative / d).as_posix(), exclude)
+        )
+        for file in sorted(files):
+            is_test = file.startswith("test_") or file.endswith("_test.py") or file == "conftest.py"
+            if file.endswith(".py") and not is_test and not _excluded((relative / file).as_posix(), exclude):
+                yield here / file
+
+
+def _excluded(path: str, patterns: Sequence[str]) -> bool:
+    return any(fnmatch.fnmatch(path, p.rstrip("/")) or path.startswith(p.rstrip("/") + "/") for p in patterns)
+
+
+def _module_constants(tree: ast.Module) -> Env:
+    """Names assigned exactly once at module level to fixed text or numbers."""
+    counts: dict[str, int] = {}
+    for name in _bound_names(tree.body):
+        counts[name] = counts.get(name, 0) + 1
+    changed = {n for node in ast.walk(tree) if isinstance(node, ast.Global) for n in node.names}
+    env: Env = {}
+    for node in tree.body:
+        target, value = _simple_assignment(node)
+        if target and value is not None and counts.get(target) == 1 and target not in changed:
+            text = render(value, env)
+            if text.known:
+                env[target] = text
+    return env
+
+
+def _imported_modules(tree: ast.Module) -> set[str]:
+    return {
+        (alias.asname or alias.name).split(".")[0]
+        for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names
+    }
+
+
+def _simple_assignment(node: ast.stmt) -> tuple[str | None, ast.expr | None]:
+    match node:
+        case ast.Assign(targets=[ast.Name(id=name)], value=value):
+            return name, value
+        case ast.AnnAssign(target=ast.Name(id=name), value=value):
+            return name, value
+    return None, None
+
+
+def _bound_names(nodes: Iterable[ast.AST]) -> Iterator[str]:
+    """Every name these statements bind, without looking inside nested functions or classes."""
+    for node in nodes:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            yield node.name
+            continue
+        if isinstance(node, ast.Lambda):
+            continue
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store | ast.Del):
+            yield node.id
+        elif isinstance(node, ast.ExceptHandler | ast.MatchAs | ast.MatchStar) and node.name:
+            yield node.name
+        elif isinstance(node, ast.MatchMapping) and node.rest:
+            yield node.rest
+        elif isinstance(node, ast.alias):
+            yield (node.asname or node.name).split(".")[0]
+        yield from _bound_names(ast.iter_child_nodes(node))
+
+
+class _Walker:
+    """Walks one file, tracking which conditions hold and what each variable contains."""
+
+    def __init__(self, file: str, lines: list[str], classes: dict[str, list[_Class]], constants: Env,
+                 logs: bool, modules: set[str]) -> None:
+        self.file = file
+        self.lines = lines
+        self.classes = classes
+        self.constants = constants
+        self.logs = logs
+        self.modules = modules
+        self.sites: list[Site] = []
+
+    # Statements. Each step returns the place after the statement, or None if the code never gets past it.
+
+    def block(self, body: Sequence[ast.stmt], place: _Place, env: Env) -> _Place | None:
+        ended = False
+        for node in body:
+            after = self.statement(node, place, env)
+            if after is None:
+                ended = True
+            else:
+                place = after
+        return None if ended else place
+
+    def statement(self, node: ast.stmt, place: _Place, env: Env) -> _Place | None:
+        match node:
+            case ast.FunctionDef() | ast.AsyncFunctionDef():
+                self.function(node, place, env)
+                env.pop(node.name, None)
+            case ast.ClassDef():
+                inside = _Place(function=_inside(place.function, node.name))
+                self.block(node.body, inside, dict(self.constants))
+                env.pop(node.name, None)
+            case ast.If():
+                return self.if_(node, place, env)
+            case ast.While():
+                return self.while_(node, place, env)
+            case ast.For() | ast.AsyncFor():
+                return self.for_(node, place, env)
+            case ast.Try() | ast.TryStar():
+                return self.try_(node, place, env)
+            case ast.With() | ast.AsyncWith():
+                for name in _bound_names([i.optional_vars for i in node.items if i.optional_vars]):
+                    env.pop(name, None)
+                after = self.block(node.body, place, env)
+                hides = any(exception_name(getattr(i.context_expr, "func", i.context_expr)) in
+                            ("suppress", "raises") for i in node.items)
+                return place if hides else after
+            case ast.Match():
+                return self.match_(node, place, env)
+            case ast.Assert(test=test, msg=msg) if msg is not None:
+                here = place.when(describe(test, False))
+                text = render(msg, env)
+                self.add(node, "assert", "AssertionError", text, here, names_in(msg), builtin=True)
+            case ast.Raise():
+                self.raise_(node, place, env)
+                return None
+            case ast.Return() | ast.Continue() | ast.Break():
+                return None
+            case ast.Expr(value=ast.Call() as call):
+                self.log(node, call, place, env)
+            case ast.Assign() | ast.AnnAssign() | ast.AugAssign():
+                self.assign(node, env)
+            case _:
+                for name in _bound_names([node]):
+                    env.pop(name, None)
+        return place
+
+    def function(self, node: ast.FunctionDef | ast.AsyncFunctionDef, place: _Place, env: Env) -> None:
+        a = node.args
+        params = [*a.posonlyargs, *a.args, *a.kwonlyargs, a.vararg, a.kwarg]
+        local = {p.arg for p in params if p} | set(_bound_names(node.body))
+        name = node.name
+        dunder = name.startswith("__") and name.endswith("__") and name not in ORDINARY_DUNDERS
+        self.block(
+            node.body,
+            _Place(function=_inside(place.function, name), dunder=dunder),
+            {k: v for k, v in self.constants.items() if k not in local},
+        )
+
+    def if_(self, node: ast.If, place: _Place, env: Env) -> _Place | None:
+        env_yes, env_no = dict(env), dict(env)
+        yes = self.block(node.body, place.when(describe(node.test, True)), env_yes)
+        no_place = place.when(describe(node.test, False))
+        no = self.block(node.orelse, no_place, env_no)
+        _merge(env, [e for e, p in ((env_yes, yes), (env_no, no)) if p is not None])
+        if yes is None and no is None:
+            return None
+        survivor = no if yes is None else yes if no is None else None
+        if survivor is None:
+            return place
+        # Only one branch gets past here, so its condition holds from now on, as do its own exits.
+        entered = sum(not c.weak for c in place.conditions)
+        gained = tuple(replace(c, weak=True) for c in survivor.conditions[entered:])
+        return replace(place, conditions=(*place.conditions, *gained))
+
+    def while_(self, node: ast.While, place: _Place, env: Env) -> _Place | None:
+        self.forget(node, env)
+        endless = isinstance(node.test, ast.Constant) and bool(node.test.value)
+        self.block(node.body, place if endless else place.when(describe(node.test, True)), dict(env))
+        ended = place if endless else place.when(describe(node.test, False, weak=True))
+        self.block(node.orelse, ended, dict(env))
+        breaks = _has_break(node.body)
+        if endless and not breaks:
+            return None
+        return place if breaks else ended
+
+    def for_(self, node: ast.For | ast.AsyncFor, place: _Place, env: Env) -> _Place | None:
+        self.forget(node, env)
+        looping = Condition(f"looping over {code(node.iter)}", weak=True)
+        self.block(node.body, place.when(looping), dict(env))
+        ended = place.when(Condition(f"the loop over {code(node.iter)} ended without a result", weak=True))
+        if node.orelse:
+            after = self.block(node.orelse, ended, env)
+            return place if _has_break(node.body) else after
+        return ended if _has_return(node.body) and not _has_break(node.body) else place
+
+    def try_(self, node: ast.Try | ast.TryStar, place: _Place, env: Env) -> _Place | None:
+        caught = tuple(_handler(h) for h in node.handlers)
+        inside = replace(place, handlers=(*place.handlers, caught)) if caught else place
+        env_body = dict(env)
+        after: _Place | None = self.block(node.body, inside, env_body)
+        self.forget(node, env)
+        if node.orelse and after is not None:
+            after = self.block(node.orelse, replace(after, handlers=place.handlers), env_body)
+        survivors: list[Condition] = []
+        for h in node.handlers:
+            failed = _failure(h, node.body)
+            env_handler = dict(env)
+            if self.block(h.body, place.when(failed), env_handler) is not None:
+                survivors.append(replace(failed, weak=True))
+        if node.finalbody and self.block(node.finalbody, place, dict(env)) is None:
+            return None
+        if after is not None:
+            return place
+        if not survivors:
+            return None
+        return place.when(survivors[0]) if len(survivors) == 1 else place
+
+    def match_(self, node: ast.Match, place: _Place, env: Env) -> _Place | None:
+        subject = code(node.subject)
+        tested = tuple(n for n in names_in(node.subject) if n not in ("self", "cls"))
+        unmatched = Condition(f"{subject} matches none of the known cases", tested)
+        envs: list[Env] = []
+        some_end = open_ended = True
+        for case in node.cases:
+            anything = isinstance(case.pattern, ast.MatchAs) and case.pattern.pattern is None
+            if anything and not case.guard:
+                open_ended = False
+                inside = place.when(unmatched)
+            else:
+                guard = f" and {code(case.guard)}" if case.guard else ""
+                inside = place.when(Condition(f"{subject} matches {code(case.pattern)}{guard}"))
+            env_case = dict(env)
+            for name in _bound_names([case.pattern]):
+                env_case.pop(name, None)
+            if self.block(case.body, inside, env_case) is not None:
+                some_end = False
+                envs.append(env_case)
+        _merge(env, [*envs, dict(env)] if open_ended else envs)
+        if not some_end:
+            return place
+        return place.when(replace(unmatched, weak=True)) if open_ended else None
+
+    def assign(self, node: ast.Assign | ast.AnnAssign | ast.AugAssign, env: Env) -> None:
+        name, value = _simple_assignment(node)
+        if name and value is not None:
+            env[name] = render(value, env)
+            return
+        if isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
+            before = env.get(node.target.id)
+            added = render(node.value, env)
+            if before and isinstance(node.op, ast.Add) and (before.is_str or added.is_str):
+                names = tuple(dict.fromkeys([*before.names, *added.names]))
+                env[node.target.id] = Text(before.text + added.text, names, is_str=True)
+                return
+        for bound in _bound_names([node]):
+            env.pop(bound, None)
+
+    def forget(self, node: ast.stmt, env: Env) -> None:
+        """Drop variables this statement may change an unknown number of times."""
+        for name in _bound_names(ast.iter_child_nodes(node)):
+            env.pop(name, None)
+
+    # Errors
+
+    def raise_(self, node: ast.Raise, place: _Place, env: Env) -> None:
+        exc = node.exc
+        while (isinstance(exc, ast.Call) and isinstance(exc.func, ast.Attribute)
+               and exc.func.attr in ("with_traceback", "with_suppress_context")):
+            exc = exc.func.value
+        if exc is None:
+            return
+        call = exc if isinstance(exc, ast.Call) else None
+        name = exception_name(call.func if call else exc)
+        looks_like_a_class = name.lstrip("_")[:1].isupper() or _builtin_exception(name) is not None
+        if call is None and not looks_like_a_class:
+            if not isinstance(exc, ast.Name | ast.Attribute | ast.Subscript):
+                self.add(node, "raise", "Error", Text(VALUE), place, names_in(exc), builtin=True)
+            return
+        label = name if looks_like_a_class else "Error"
+        if label in SIGNALS:
+            return
+        text = self.message(name, call, env)
+        if not looks_like_a_class and (text is None or " " not in text.text):
+            # Built by a helper such as `raise self.make_error("bad_id")`, so the real text is out of sight.
+            text = Text(VALUE)
+        if text is None and label in QUIET_WITHOUT_TEXT:
+            return
+        if label in QUIET_WITHOUT_TEXT and text is not None and not text.has_words:
+            return
+        builtin = _builtin_exception(name) is not None and name not in self.classes
+        if text is None and builtin and place.dunder:
+            return
+        if self.caught_here(name, place):
+            return
+        shown = names_in(call) if call else []
+        self.add(node, "raise", label, text, place, shown, builtin=builtin or label == "Error")
+
+    def caught_here(self, name: str, place: _Place) -> bool:
+        """True when a `try` in this same function swallows the error before anyone sees it."""
+        raised = _builtin_exception(name)
+        for handlers in reversed(place.handlers):
+            for h in handlers:
+                exact = not h.names or name in h.names or bool({"Exception", "BaseException"} & set(h.names))
+                parents = [_builtin_exception(n) for n in h.names]
+                if exact or (raised and any(p and issubclass(raised, p) for p in parents)):
+                    return not h.surfaces
+        return False
+
+    def message(self, name: str, call: ast.Call | None, env: Env, depth: int = 0) -> Text | None:
+        """The text this exception will show, or None when it has none."""
+        found = self.class_message(name, call, env, depth)
+        if found is not None:
+            return found if found.text else None
+        return _argument_message(call, env, builtin=_builtin_exception(name) is not None) if call else None
+
+    def class_message(self, name: str, call: ast.Call | None, env: Env, depth: int) -> Text | None:
+        """Text set by the project's own exception class. None when the class doesn't set any."""
+        info = self.find_class(name)
+        if info is None or depth > 5:
+            return None
+        parents = [exception_name(b) for b in info.node.bases]
+        methods = {n.name: n for n in info.node.body if isinstance(n, ast.FunctionDef)}
+        inner = dict(info.constants)
+        for node in info.node.body:
+            attribute, value = _simple_assignment(node)
+            if attribute and value is not None:
+                inner[f"self.{attribute}"] = render(value, info.constants)
+        init = methods.get("__init__")
+        passed: ast.Call | None = None
+        if init:
+            inner.update(_bind(init, call, env))
+            passed = _follow(init.body, inner)
+        shows = methods.get("__str__")
+        if shows:
+            for node in shows.body:
+                if isinstance(node, ast.Return) and node.value is not None:
+                    return render(node.value, inner)
+            return Text(VALUE)
+        if passed:
+            if not (passed.args or passed.keywords):
+                return Text("", is_str=True)
+            return self.message(parents[0] if parents else "", passed, inner, depth + 1)
+        if not init:
+            for parent in parents:
+                above = self.class_message(parent, call, env, depth + 1)
+                if above is not None:
+                    return above
+        if call is None or not (call.args or call.keywords):
+            for attribute in TEXT_ATTRIBUTES:
+                text = inner.get(f"self.{attribute}")
+                if text and text.is_str and text.text:
+                    return text
+        return None
+
+    def find_class(self, name: str) -> _Class | None:
+        found = self.classes.get(name, [])
+        here = [c for c in found if c.file == self.file]
+        if len(here) == 1:
+            return here[0]
+        return found[0] if len(found) == 1 else None
+
+    def log(self, node: ast.Expr, call: ast.Call, place: _Place, env: Env) -> None:
+        func = call.func
+        if not self.logs or not isinstance(func, ast.Attribute) or func.attr not in LOG_LEVELS:
+            return
+        receiver = (dotted(func.value) or "").rsplit(".", 1)[-1]
+        if not LOGGER_NAME.match(receiver):
+            return
+        for k in call.keywords:
+            if k.arg == "exc_info" and not (isinstance(k.value, ast.Constant) and not k.value.value):
+                return
+        text: Text | None = None
+        if call.args:
+            text = render(call.args[0], env)
+            if text.is_str and len(call.args) > 1:
+                text = percent(text, call.args[1:], env)
+        level = "ERROR" if func.attr == "error" else "CRITICAL"
+        self.add(node, "log", level, text, place, names_in(call), builtin=True)
+
+    def add(self, node: ast.stmt, kind: Kind, label: str, text: Text | None, place: _Place,
+            shown: list[str], *, builtin: bool) -> None:
+        last = node.end_lineno or node.lineno
+        if any(IGNORE_COMMENT.search(line) for line in self.lines[node.lineno - 1 : last]):
+            return
+        conditions = place.conditions
+        nearest = _nearest(conditions)
+        names = [*(text.names if text else ()), *shown]
+        message = tidy(text.text) if text else None
+        self.sites.append(Site(
+            file=self.file,
+            line=node.lineno,
+            function=place.function,
+            kind=kind,
+            label=label,
+            message=message or None,
+            conditions=tuple(c.text for c in _shown(conditions)),
+            trigger=" and ".join(c.text for c in nearest),
+            builtin=builtin,
+            dynamic=bool(text and message and not text.has_words and builtin),
+            tested=tuple(dict.fromkeys(
+                n for c in nearest for n in c.tested if n.split(".")[0] not in self.modules)),
+            mentioned=tuple(dict.fromkeys(names)),
+        ))
+
+
+def _nearest(conditions: tuple[Condition, ...]) -> tuple[Condition, ...]:
+    """The exits since the last strong condition, or that condition itself. Loops only as a last resort."""
+    trailing: list[Condition] = []
+    for c in reversed(conditions):
+        if not c.weak:
+            break
+        trailing.append(c)
+    exits = [c for c in reversed(trailing) if not c.text.startswith("looping over ")]
+    if exits:
+        return tuple(exits)
+    strong = [c for c in conditions if not c.weak]
+    return (strong[-1],) if strong else tuple(reversed(trailing))
+
+
+def _shown(conditions: tuple[Condition, ...]) -> tuple[Condition, ...]:
+    """What the card lists: the nearest few, without repeats."""
+    unique = {c.text: c for c in conditions}
+    if any(not c.text.startswith("looping over ") for c in unique.values()):
+        unique = {t: c for t, c in unique.items() if not t.startswith("looping over ")}
+    return tuple(unique.values())[-MAX_CONDITIONS:]
+
+
+def _inside(outer: str, name: str) -> str:
+    return f"{outer}.{name}" if outer else name
+
+
+def _merge(env: Env, outcomes: list[Env]) -> None:
+    """Keep only what every branch that gets here agrees on."""
+    if not outcomes:
+        return
+    first, rest = outcomes[0], outcomes[1:]
+    agreed = {k: v for k, v in first.items() if all(o.get(k) == v for o in rest)}
+    env.clear()
+    env.update(agreed)
+
+
+def _has_break(body: Sequence[ast.stmt]) -> bool:
+    for node in body:
+        if isinstance(node, ast.Break):
+            return True
+        if isinstance(node, ast.For | ast.AsyncFor | ast.While):
+            if _has_break(node.orelse):
+                return True
+            continue
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            continue
+        if any(_has_break(part) for part in _bodies(node)):
+            return True
+    return False
+
+
+def _has_return(body: Sequence[ast.stmt]) -> bool:
+    return any(
+        isinstance(node, ast.Return)
+        or (not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef)
+            and any(_has_return(part) for part in _bodies(node)))
+        for node in body
+    )
+
+
+def _bodies(node: ast.stmt) -> Iterator[list[ast.stmt]]:
+    for name in ("body", "orelse", "finalbody"):
+        part = getattr(node, name, None)
+        if part:
+            yield part
+    for name in ("handlers", "cases"):
+        for child in getattr(node, name, []):
+            yield child.body
+
+
+def _handler(h: ast.ExceptHandler) -> _Handler:
+    kinds = h.type.elts if isinstance(h.type, ast.Tuple) else [h.type] if h.type else []
+    surfaces = False
+    for node in (n for stmt in h.body for n in ast.walk(stmt)):
+        reraises = isinstance(node, ast.Raise) and node.exc is None
+        uses = h.name is not None and isinstance(node, ast.Name) and node.id == h.name
+        prints = isinstance(node, ast.Attribute) and node.attr in ("exception", "print_exc", "format_exc",
+                                                                   "exc_info")
+        if reraises or uses or prints:
+            surfaces = True
+    return _Handler(tuple(exception_name(k) for k in kinds), surfaces)
+
+
+def _failure(h: ast.ExceptHandler, body: list[ast.stmt]) -> Condition:
+    kinds = h.type.elts if isinstance(h.type, ast.Tuple) else [h.type] if h.type else []
+    what = " or ".join(f"`{exception_name(k) or 'an error'}`" for k in kinds) or "an error"
+    first = body[0]
+    source: ast.AST = first
+    if isinstance(first, ast.Expr | ast.Return | ast.Assign | ast.AnnAssign | ast.AugAssign) and first.value:
+        source = first.value.value if isinstance(first.value, ast.Await) else first.value
+    if isinstance(first, ast.With | ast.AsyncWith):
+        source = first.items[0].context_expr
+    elif isinstance(first, ast.If | ast.For | ast.AsyncFor | ast.While | ast.Try | ast.TryStar | ast.Match
+                    | ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        return Condition(f"{what} was raised")
+    return Condition(f"{code(source, 80)} raised {what}")
+
+
+def _builtin_exception(name: str) -> type[BaseException] | None:
+    found = getattr(builtins, name, None) if name else None
+    return found if isinstance(found, type) and issubclass(found, BaseException) else None
+
+
+def _argument_message(call: ast.Call, env: Env, *, builtin: bool) -> Text | None:
+    """The message passed straight to the exception."""
+    if not call.args and not call.keywords:
+        return None
+    texts = [render(a, env) for a in call.args if not isinstance(a, ast.Starred)]
+    strings = [t for t in texts if t.is_str]
+    if not builtin:
+        # Some classes take a short code first and the sentence second, so prefer the sentence.
+        strings.sort(key=lambda t: " " not in t.text.strip())
+        by_name = {k.arg: render(k.value, env) for k in call.keywords if k.arg}
+        strings += [by_name[k] for k in TEXT_KEYWORDS if k in by_name and by_name[k].is_str]
+    chosen = strings[0] if strings else None
+    status = None if builtin else _status(call, env)
+    if status:
+        rest = f": {chosen.text}" if chosen and chosen.text else ""
+        return Text(f"{status}{rest}", chosen.names if chosen else (), is_str=True)
+    if chosen is not None:
+        return chosen if chosen.text else None
+    return texts[0] if texts else Text(VALUE)
+
+
+def _status(call: ast.Call, env: Env) -> int | None:
+    """An HTTP error status, which API clients do see."""
+    options = [k.value for k in call.keywords if k.arg in ("status_code", "status", "code")] + call.args[:1]
+    for node in options:
+        if re.fullmatch(r"[45]\d\d", text := render(node, env).text):
+            return int(text)
+        path = (dotted(node) or "").split(".")
+        if m := re.fullmatch(r"HTTP_(\d{3})_\w+", path[-1]):
+            return int(m[1])
+        if path[-2:-1] == ["HTTPStatus"] and path[-1] in http.HTTPStatus.__members__:
+            return int(http.HTTPStatus[path[-1]])
+    return None
+
+
+def _bind(init: ast.FunctionDef, call: ast.Call | None, env: Env) -> Env:
+    """What each parameter of `__init__` holds for this call."""
+    params = [a.arg for a in [*init.args.posonlyargs, *init.args.args]][1:]
+    values: Env = {}
+    defaults = init.args.defaults
+    for name, default in zip(params[len(params) - len(defaults):], defaults, strict=False):
+        values[name] = render(default, {})
+    for arg, kw_default in zip(init.args.kwonlyargs, init.args.kw_defaults, strict=True):
+        if kw_default is not None:
+            values[arg.arg] = render(kw_default, {})
+    if call:
+        for name, value in zip(params, call.args, strict=False):
+            if isinstance(value, ast.Starred):
+                break
+            values[name] = render(value, env)
+        values.update({k.arg: render(k.value, env) for k in call.keywords if k.arg})
+    return values
+
+
+def _follow(body: list[ast.stmt], env: Env) -> ast.Call | None:
+    """Run the simple assignments in `__init__` and return its `super().__init__(...)` call."""
+    found: ast.Call | None = None
+    for node in body:
+        if isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            text = render(node.value, env)
+            for target in targets:
+                path = dotted(target)
+                if path:
+                    env[path] = text
+        elif (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
+              and isinstance(node.value.func, ast.Attribute) and node.value.func.attr == "__init__"):
+            call = node.value
+            if not isinstance(node.value.func.value, ast.Call) and call.args:
+                call = ast.Call(call.func, call.args[1:], call.keywords)  # Exception.__init__(self, text)
+            found = found or call
+        else:
+            # Anything set inside an `if`, loop or `try` could be one of several things.
+            for inner in ast.walk(node):
+                if isinstance(inner, ast.Name | ast.Attribute) and isinstance(inner.ctx, ast.Store):
+                    path = dotted(inner)
+                    if path:
+                        env[path] = Text(VALUE, (path,))
+    return found

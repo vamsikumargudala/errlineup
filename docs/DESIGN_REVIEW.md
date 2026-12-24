@@ -4,7 +4,7 @@ Reviewer: Claude, reviewing its own draft 1. Date: 24 December 2026.
 
 To keep a self-review honest, claims were checked against real code where possible. The sample is 19 installed packages from PyPI (requests, click, flask, httpx, fastapi, starlette, urllib3, werkzeug, jinja2, pydantic, rich, typer, uvicorn, marshmallow, celery, langgraph, langchain-core, boto3, botocore) with 3,615 `raise` statements.
 
-Outcome: **draft 1 rejected**. Ten changes are required, listed as R1 to R10. One suspected problem (R11) turned out to be wrong and the draft's rule stays.
+Outcome: **draft 1 rejected**. Ten changes are required, listed as R1 to R10. One suspected problem (R11) turned out to be wrong and the draft's rule stays. R12 was found later, while building.
 
 ## Changes required
 
@@ -57,6 +57,22 @@ The model URL is configurable, so a typo or a copied config could send your code
 Any website open in your browser can send requests to localhost. Messages from scanned code are shown on the page, so a hostile string could become script.
 
 **Change:** bind to 127.0.0.1, check the `Host` header (stops DNS rebinding), check `Origin` on writes, cap the body size, send a strict Content-Security-Policy, and insert all scanned text with `textContent`.
+
+## Found while building
+
+### R12. `twin` overclaimed, and this review missed it
+The approved rule was "one statement, two or more different causes". Running it on the 19 sample packages in phase 2 gave 154 findings, and reading them showed that most were not problems. "END cannot be a start node" comes from two checks in langgraph and is a clear message. A rule that fails builds can't be that noisy.
+
+**Change:** `twin` now stays quiet when
+
+- the text names what was checked,
+- the text contains a run-time value, which may tell the cases apart,
+- the checks are near copies, such as a sync and an async version,
+- the text has no words, such as a bare HTTP 404.
+
+That leaves 6 findings in 3,144 error sites. Three clearly need work, for example uvicorn's "Got invalid state transition on lifespan protocol." for three different failures. The other three are arguable. The `# errlineup: ignore` comment and the baseline cover those.
+
+The same exercise found two scanner bugs, both fixed with tests: errors built by a helper (`raise self.make_error()`) were called silent, and exceptions that take a code first and a sentence second showed the code.
 
 ## Checked and kept
 

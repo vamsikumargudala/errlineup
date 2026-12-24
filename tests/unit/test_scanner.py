@@ -1,0 +1,321 @@
+"""The scanner on small pieces of code."""
+
+import pytest
+from helpers import only, sites_in
+
+m = pytest.mark.milestone
+
+
+def raised(tmp_path, body, before="", **files):
+    """Statement of the single error in a function with this body."""
+    lines = "\n".join("    " + line for line in body.strip("\n").splitlines())
+    return only(sites_in(tmp_path, main=f"{before}\ndef work(port, name, items, e=None):\n{lines}\n", **files))
+
+
+# Messages
+
+
+@m("P2.1")
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ('raise ValueError("bad port")', "ValueError: bad port"),
+        ('raise ValueError(f"bad port {port}")', "ValueError: bad port <value>"),
+        ('raise ValueError(f"bad port {port!r:>10} for {name}")', "ValueError: bad port <value> for <value>"),
+        ('raise ValueError("bad port %s" % port)', "ValueError: bad port <value>"),
+        ('raise ValueError("bad %s on %d, 100%%" % (name, port))', "ValueError: bad <value> on <value>, 100%"),
+        ('raise ValueError("bad %(port)s" % {"port": port})', "ValueError: bad <value>"),
+        ('raise ValueError("bad port {}".format(port))', "ValueError: bad port <value>"),
+        ('raise ValueError("bad {p} {{ok}}".format(p=port))', "ValueError: bad <value> {ok}"),
+        ('raise ValueError("bad port " + str(port) + "!")', "ValueError: bad port <value>!"),
+        ('raise ValueError("one "\n  "two")', "ValueError: one two"),
+        ('raise ValueError(""" many\n   lines """)', "ValueError: many lines"),
+        ('msg = f"bad port {port}"\nraise ValueError(msg)', "ValueError: bad port <value>"),
+        ('msg = "bad port"\nmsg += f" {port}"\nraise ValueError(msg)', "ValueError: bad port <value>"),
+        ('raise ValueError(BAD)', "ValueError: bad thing"),
+        ('raise ValueError(f"at most {LIMIT} items")', "ValueError: at most 10 items"),
+        ('raise ValueError(_("bad port"))', "ValueError: bad port"),
+        ('raise ValueError(", ".join(["a", "b"]) + " clash")', "ValueError: a, b clash"),
+        ('raise ValueError(name or "no name given")', "ValueError: <value>"),
+        ('raise module.CustomError("bad port")', "CustomError: bad port"),
+        ('raise CustomError("bad port").with_traceback(None)', "CustomError: bad port"),
+        ('raise HTTPException(status_code=404, detail="No such user")', "HTTPException: 404: No such user"),
+        ('raise HTTPException(status.HTTP_409_CONFLICT, "Taken")', "HTTPException: 409: Taken"),
+        ('raise HTTPException(HTTPStatus.GONE)', "HTTPException: 410"),
+        ('raise PydanticError("bad_port", "port is out of range")', "PydanticError: port is out of range"),
+    ],
+)
+def test_message_forms(tmp_path, body, expected):
+    before = 'BAD = "bad thing"\nLIMIT = 10\n'
+    assert raised(tmp_path, body, before).statement == expected
+
+
+@m("P2.1")
+def test_a_message_that_depends_on_a_branch_is_not_guessed(tmp_path):
+    site = raised(tmp_path, """
+if port:
+    msg = "first"
+else:
+    msg = "second"
+raise ValueError(msg)
+""")
+    assert site.dynamic
+    assert not site.silent
+
+
+@m("P2.1")
+def test_a_branch_that_leaves_does_not_blur_the_message(tmp_path):
+    site = raised(tmp_path, """
+msg = "bad port"
+if port:
+    msg = "unused"
+    return 1
+raise ValueError(msg)
+""")
+    assert site.statement == "ValueError: bad port"
+
+
+@m("P2.1")
+def test_a_message_changed_in_a_loop_is_not_guessed(tmp_path):
+    site = raised(tmp_path, """
+msg = "start"
+for item in items:
+    msg = item
+raise ValueError(msg)
+""")
+    assert site.dynamic
+
+
+@m("P2.1")
+def test_a_parameter_hides_a_module_constant_of_the_same_name(tmp_path):
+    assert raised(tmp_path, "raise ValueError(name)", 'name = "constant"').dynamic
+
+
+@m("P2.1")
+def test_a_constant_assigned_twice_or_changed_with_global_is_not_trusted(tmp_path):
+    before = 'A = "one"\nA = "two"\nB = "b"\ndef change():\n    global B\n    B = "c"\n'
+    sites = sites_in(tmp_path, main=before + "def f():\n    raise ValueError(A)\ndef g():\n    raise ValueError(B)\n")
+    assert all(s.dynamic for s in sites)
+
+
+# Exception classes
+
+
+@m("P2.2")
+@pytest.mark.parametrize(
+    ("source", "call", "expected"),
+    [
+        ('class E(Exception):\n def __init__(self, sku):\n  super().__init__(f"no {sku} left")',
+         "E(name)", "E: no <value> left"),
+        ('class E(Exception):\n def __init__(self, text, code=1):\n  super().__init__(text)',
+         'E("disk is full")', "E: disk is full"),
+        ('class E(Exception):\n def __init__(self, text="nothing left"):\n  super().__init__(text)',
+         "E()", "E: nothing left"),
+        ('class E(Exception):\n def __init__(self, sku):\n  msg = "no " + sku\n  Exception.__init__(self, msg)',
+         "E(name)", "E: no <value>"),
+        ('class E(Exception):\n def __init__(self, sku):\n  self.sku = sku\n def __str__(self):\n'
+         '  return f"no {self.sku} left"', 'E("tea")', "E: no tea left"),
+        ('class E(Exception):\n default_detail = "try later"', "E()", "E: try later"),
+        ('class B(Exception):\n def __init__(self, text):\n  super().__init__("shop: " + text)\nclass E(B):\n pass',
+         'E("closed")', "E: shop: closed"),
+        ('class B(Exception):\n def __init__(self, *, detail):\n  super().__init__(detail)\nclass E(B):\n'
+         ' def __init__(self, n):\n  super().__init__(detail=f"row {n} is bad")', "E(port)", "E: row <value> is bad"),
+        ("class E(Exception):\n pass", "E()", "E"),
+    ],
+)
+def test_messages_set_inside_exception_classes(tmp_path, source, call, expected):
+    before = "from .errors import E"
+    assert raised(tmp_path, f"raise {call}", before, errors=source).statement == expected
+
+
+@m("P2.2")
+def test_text_set_under_a_condition_in_the_class_is_not_guessed(tmp_path):
+    source = """
+class E(Exception):
+    def __init__(self, status, detail=None):
+        if detail is None:
+            detail = lookup(status)
+        self.detail = detail
+    def __str__(self):
+        return f"{self.detail}"
+"""
+    assert raised(tmp_path, "raise E(404)", source).message == "<value>"
+
+
+@m("P2.2")
+def test_two_classes_with_one_name_are_not_mixed_up(tmp_path):
+    one = 'class E(Exception):\n    def __init__(self):\n        super().__init__("one")\n'
+    two = one.replace('"one"', '"two"')
+    sites = sites_in(tmp_path, a=one + "def f():\n    raise E()\n", b=two, c="def g():\n    raise E()\n")
+    assert [s.statement for s in sites] == ["E: one", "E"]
+
+
+# Conditions
+
+
+@m("P2.3")
+@pytest.mark.parametrize(
+    ("body", "when"),
+    [
+        ('if port > 65535:\n raise V("m")', "`port > 65535`"),
+        ('if port:\n pass\nelse:\n raise V("m")', "`not port`"),
+        ('if not port:\n raise V("m")', "`not port`"),
+        ('if not port:\n pass\nelse:\n raise V("m")', "`port`"),
+        ('if port is None:\n pass\nelif port < 1:\n raise V("m")', "`port is not None` and `port < 1`"),
+        ('if name == "a":\n return 1\nif name == "b":\n return 2\nraise V("m")', "`name != 'a'` and `name != 'b'`"),
+        ('if name == "a":\n return 1\nelif name == "b":\n return 2\nraise V("m")',
+         "`name != 'a'` and `name != 'b'`"),
+        ('if port is None:\n return\nif port < 1:\n raise V("m")', "`port < 1`"),
+        ('if port:\n if port > 9:\n  raise V("m")', "`port` and `port > 9`"),
+        ('while port:\n raise V("m")', "`port`"),
+        ('try:\n open(name)\nexcept OSError:\n raise V("m")', "`open(name)` raised `OSError`"),
+        ('try:\n x = items[port]\nexcept (KeyError, IndexError):\n raise V("m")',
+         "`items[port]` raised `KeyError` or `IndexError`"),
+        ('try:\n return items[port]\nexcept KeyError:\n pass\nraise V("m")', "`items[port]` raised `KeyError`"),
+        ('for i in items:\n if i:\n  return i\nraise V("m")', "the loop over `items` ended without a result"),
+        ('for i in items:\n if i:\n  break\nelse:\n raise V("m")', "the loop over `items` ended without a result"),
+        ('for i in items:\n raise V("m")', "looping over `items`"),
+        ('match name:\n case "a":\n  return 1\n case _:\n  raise V("m")', "`name` matches none of the known cases"),
+        ('match name:\n case "a":\n  return 1\nraise V("m")', "`name` matches none of the known cases"),
+        ('match name:\n case ["go", x] if x:\n  raise V("m")', "`name` matches `['go', x]` and `x`"),
+        ('assert port > 0, "m"', "`port <= 0`"),
+        ('with open(name) as f:\n if not f:\n  return\n raise V("m")', "`f`"),
+    ],
+)
+def test_conditions(tmp_path, body, when):
+    assert raised(tmp_path, body).card == f"In `work`, when {when}"
+
+
+@m("P2.3")
+def test_no_condition_and_module_level(tmp_path):
+    assert raised(tmp_path, 'raise V("m")').card == "In `work`, with no condition"
+    site = only(sites_in(tmp_path, main='import sys\nif sys.version_info < (3, 9):\n    raise V("too old")\n'))
+    assert site.card == "While the module is loading, when `sys.version_info < (3, 9)`"
+    assert site.tested == ()  # a module, not a value of ours
+
+
+@m("P2.3")
+def test_nested_functions_start_with_a_clean_slate(tmp_path):
+    site = raised(tmp_path, 'if port:\n def inner():\n  raise V("m")\n return inner')
+    assert site.card == "In `work.inner`, with no condition"
+
+
+@m("P2.3")
+def test_methods_are_named_after_their_class(tmp_path):
+    site = only(sites_in(tmp_path, main='class A:\n    async def go(self):\n        raise V("m")\n'))
+    assert site.function == "A.go"
+
+
+@m("P2.3")
+def test_long_conditions_are_shortened(tmp_path):
+    site = raised(tmp_path, f'if name in {[f"option{i}" for i in range(80)]}:\n raise V("m")')
+    assert len(site.trigger) < 130
+    assert "…" in site.trigger
+
+
+# What is skipped
+
+
+@m("P2.4")
+@pytest.mark.parametrize(
+    "body",
+    [
+        "try:\n go()\nexcept OSError:\n raise",
+        "try:\n go()\nexcept OSError as e:\n raise e",
+        "raise NotImplementedError",
+        'raise NotImplementedError("write this")',
+        "raise StopIteration",
+        "raise SystemExit(1)",
+        "raise typer.Exit(code=1)",
+        "raise EOFError",
+        'raise ValueError("bad")  # errlineup: ignore',
+        'raise ValueError(\n "bad"  # errlineup: ignore\n)',
+        'try:\n raise ValueError("inner")\nexcept ValueError:\n return None',
+        'try:\n raise KeyError("inner")\nexcept LookupError:\n return None',
+        'try:\n raise ValueError("inner")\nexcept Exception:\n return None',
+        "assert port",
+    ],
+)
+def test_errors_nobody_reads_are_skipped(tmp_path, body):
+    assert sites_in(tmp_path, main="def work(port):\n" + "\n".join("    " + x for x in body.splitlines())) == []
+
+
+@m("P2.4")
+@pytest.mark.parametrize(
+    "handler",
+    ["except KeyError:\n  return None", "except ValueError:\n  raise", "except ValueError as e:\n  show(e)",
+     'except ValueError:\n  log.exception("x")'],
+)
+def test_an_error_that_escapes_its_try_is_kept(tmp_path, handler):
+    body = f'try:\n raise ValueError("inner")\n{handler}'
+    assert "ValueError: inner" in [
+        s.statement for s in sites_in(tmp_path, main="def f():\n" + "\n".join("    " + x for x in body.splitlines()))
+    ]
+
+
+@m("P2.4")
+def test_system_exit_with_a_message_is_read_by_people(tmp_path):
+    assert raised(tmp_path, 'raise SystemExit("usage: work PORT")').statement == "SystemExit: usage: work PORT"
+
+
+@m("P2.4")
+def test_bare_builtins_in_protocol_methods_are_skipped_but_not_in_init(tmp_path):
+    source = "class A:\n    def __getitem__(self, i):\n        raise IndexError\n    def __init__(self):\n        raise IndexError\n"
+    assert only(sites_in(tmp_path, main=source)).function == "A.__init__"
+
+
+@m("P2.4")
+def test_a_helper_that_builds_the_error_is_not_called_silent(tmp_path):
+    for call in ("self.make_error()", 'self.make_error("bad_id")'):
+        site = raised(tmp_path, f"raise {call}")
+        assert site.dynamic
+        assert not site.silent
+
+
+@m("P2.4")
+def test_tests_and_environments_are_skipped_unless_asked_for(tmp_path):
+    bad = 'raise ValueError("x")\n'
+    (tmp_path / "env").mkdir()
+    (tmp_path / "env" / "pyvenv.cfg").write_text("")
+    files = {"app": bad, "tests__a": bad, "test_b": bad, "c_test": bad, "conftest": bad, "env__d": bad,
+             "pkg__build__e": bad, "build__f": bad, "node_modules__g": bad}
+    assert [s.file for s in sites_in(tmp_path, **files)] == ["app.py", "pkg/build/e.py"]
+    from errlineup.scanner import scan
+    assert len(scan(tmp_path / "test_b.py").sites) == 1
+    assert [s.file for s in scan(tmp_path, exclude=["pkg/"]).sites] == ["app.py"]
+    assert [s.file for s in scan(tmp_path, exclude=["*/e.py"]).sites] == ["app.py"]
+
+
+# Logs
+
+
+@m("P2.5")
+@pytest.mark.parametrize(
+    ("call", "expected"),
+    [
+        ('logger.error("disk full")', "ERROR disk full"),
+        ('self.log.critical("lost %s after %d tries", name, port)', "CRITICAL lost <value> after <value> tries"),
+        ('logging.error(f"lost {name}")', "ERROR lost <value>"),
+        ('_LOGGER.error("lost", extra={"name": name})', "ERROR lost"),
+        ('logger.error("lost", exc_info=False)', "ERROR lost"),
+    ],
+)
+def test_log_calls(tmp_path, call, expected):
+    assert raised(tmp_path, call).statement == expected
+
+
+@m("P2.5")
+@pytest.mark.parametrize(
+    "call",
+    ['logger.exception("boom")', 'logger.error("boom", exc_info=True)', 'logger.error("boom", exc_info=e)',
+     'logger.info("fine")', 'parser.error("usage")', 'print("boom")'],
+)
+def test_logs_with_a_traceback_and_other_calls_are_skipped(tmp_path, call):
+    assert sites_in(tmp_path, main=f"def f(e):\n    {call}\n") == []
+
+
+@m("P2.5")
+def test_logs_can_be_turned_off(tmp_path):
+    from errlineup.scanner import scan
+    (tmp_path / "a.py").write_text('logger.error("x")\n')
+    assert scan(tmp_path, logs=False).sites == []
