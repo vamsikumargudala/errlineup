@@ -101,15 +101,19 @@ class _Index:
                 self.having[w].append(i)
 
     def closest(self, site: Site) -> list[Site]:
-        """Every other site, most confusable first."""
+        """Every other site, most confusable first.
+
+        Errors of the same type come first. The type is part of what a reader sees, so an ImportError next to
+        three cards that import nothing would give itself away.
+        """
         score: dict[int, float] = defaultdict(float)
         for w in words(site.statement):
             for i in self.having.get(w, ()):
                 score[i] += self.weight[w] ** 2 / self.length[i]
 
-        def rank(i: int) -> tuple[float, bool, bool, str, str]:
+        def rank(i: int) -> tuple[bool, float, bool, str, str]:
             other = self.sites[i]
-            return (-round(score.get(i, 0.0), 9), other.file != site.file, other.label != site.label,
+            return (other.label != site.label, -round(score.get(i, 0.0), 9), other.file != site.file,
                     _mix(site, other), other.location)
 
         return [self.sites[i] for i in sorted(range(len(self.sites)), key=rank)]

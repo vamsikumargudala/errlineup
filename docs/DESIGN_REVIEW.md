@@ -4,7 +4,7 @@ Reviewer: Claude, reviewing its own draft 1. Date: 24 December 2026.
 
 To keep a self-review honest, claims were checked against real code where possible. The sample is 19 installed packages from PyPI (requests, click, flask, httpx, fastapi, starlette, urllib3, werkzeug, jinja2, pydantic, rich, typer, uvicorn, marshmallow, celery, langgraph, langchain-core, boto3, botocore) with 3,615 `raise` statements.
 
-Outcome: **draft 1 rejected**. Ten changes are required, listed as R1 to R10. One suspected problem (R11) turned out to be wrong and the draft's rule stays. R12 to R15 were found later, while building.
+Outcome: **draft 1 rejected**. Ten changes are required, listed as R1 to R10. One suspected problem (R11) turned out to be wrong and the draft's rule stays. R12 to R16 were found later, while building.
 
 ## Changes required
 
@@ -90,6 +90,11 @@ Version 2 of the design had a third witness, `words`, which picked the card shar
 Decoys were ranked by their own messages as well as their cards, so editing one message could change another message's decoys and score.
 
 **Change:** rank decoys by their cards alone. A card is all the reader sees of a decoy, so this is also the more honest measure.
+
+### R16. The type gave vague messages away
+A blind trial (see [FIELD_TEST.md](FIELD_TEST.md)) replaced real messages with "invalid input". The reader still found the right cause 54% of the time when the type was a built-in, because an `ImportError` next to three cards that import nothing solves itself.
+
+**Change:** decoys of the same type come first. In a fresh blind sample, vague messages fell to 29%, close to the 25% that guessing gives, while 95% of the real messages were still identified.
 
 ## Checked and kept
 

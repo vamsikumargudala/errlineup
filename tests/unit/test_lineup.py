@@ -49,6 +49,26 @@ def test_decoys_are_the_most_confusable_errors(tmp_path):
 
 
 @m("P3.1")
+def test_errors_of_the_same_type_are_preferred_as_decoys(tmp_path):
+    source = NET + """
+    def load(address, port):
+        if address.port.number == 7:
+            raise ImportError("install the port package")
+        if address.a:
+            raise ImportError("install a")
+        if address.b:
+            raise ImportError("install b")
+        if address.c:
+            raise ImportError("install c")
+    """
+    lineups, _ = build(sites_in(tmp_path, net=source))
+    x = next(x for x in lineups if "port package" in x.site.statement)
+    assert {s.label for s in x.suspects} == {"ImportError"}
+    tea = next(x for x in lineups if "kettle" in x.site.statement)
+    assert {s.label for s in tea.suspects} != {"RuntimeError"}, "there are only two, so others fill the lineup"
+
+
+@m("P3.1")
 def test_the_same_code_gives_the_same_lineups_in_any_order(shop):
     sites = scan(shop).sites
     first = {x.site.fingerprint: x.question(0).text for x in build(sites)[0]}

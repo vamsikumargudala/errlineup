@@ -64,7 +64,7 @@ Two sites have the same cause when their nearest condition is the same text and 
 
 ## Lineup
 
-- Four suspects: the true site and the three other sites whose cards fit the message best. A site with the same cause or the same message is never used as a decoy, because that would make the question impossible.
+- Four suspects: the true site and three decoys. Errors of the same type come first (R16), then those whose cards fit the message best. A site with the same cause or the same message is never used as a decoy, because that would make the question impossible.
 - Four rounds. The order is fixed by the site's fingerprint and rotated once per round, so every suspect stands in every position exactly once (R1).
 - Forced choice (R4). Pass mark 3 of 4.
 - Twins and silent errors are already proven, so no question is asked about them.

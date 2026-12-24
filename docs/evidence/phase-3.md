@@ -2,13 +2,13 @@
 
 Written by `scripts/gate.py`. Don't edit by hand.
 
-- Result: gate open, 298 tests passed, 0 failed, 0 skipped
-- Tests: 258 unit, 40 integration, 0 end-to-end
+- Result: gate open, 299 tests passed, 0 failed, 0 skipped
+- Tests: 259 unit, 40 integration, 0 end-to-end
 - Time: 3.4s on Python 3.13.18, Linux
 
 | Item | Proven by |
 | --- | --- |
-| P3.1 A lineup holds four different causes, picks the closest decoys, and is the same on every run | `unit/test_lineup.py::test_a_log_line_is_not_a_decoy_for_the_raise_next_to_it`<br>`unit/test_lineup.py::test_decoys_are_the_most_confusable_errors`<br>`unit/test_lineup.py::test_four_suspects_with_their_own_card_words_and_cause`<br>`unit/test_lineup.py::test_the_same_code_gives_the_same_lineups_in_any_order`<br>`unit/test_lineup.py::test_too_few_errors_means_no_lineup`<br>`unit/test_lineup.py::test_what_cannot_be_judged_is_listed_with_a_reason` |
+| P3.1 A lineup holds four different causes, picks the closest decoys, and is the same on every run | `unit/test_lineup.py::test_a_log_line_is_not_a_decoy_for_the_raise_next_to_it`<br>`unit/test_lineup.py::test_decoys_are_the_most_confusable_errors`<br>`unit/test_lineup.py::test_errors_of_the_same_type_are_preferred_as_decoys`<br>`unit/test_lineup.py::test_four_suspects_with_their_own_card_words_and_cause`<br>`unit/test_lineup.py::test_the_same_code_gives_the_same_lineups_in_any_order`<br>`unit/test_lineup.py::test_too_few_errors_means_no_lineup`<br>`unit/test_lineup.py::test_what_cannot_be_judged_is_listed_with_a_reason` |
 | P3.2 Each suspect stands in each position once, so a witness that always says the same letter scores exactly 1 of 4 | `unit/test_lineup.py::test_always_giving_one_letter_is_right_exactly_once[A]`<br>`unit/test_lineup.py::test_always_giving_one_letter_is_right_exactly_once[B]`<br>`unit/test_lineup.py::test_always_giving_one_letter_is_right_exactly_once[C]`<br>`unit/test_lineup.py::test_always_giving_one_letter_is_right_exactly_once[D]`<br>`unit/test_lineup.py::test_every_suspect_stands_in_every_position_once`<br>`unit/test_lineup.py::test_the_answer_points_at_the_true_card`<br>`unit/test_trial.py::test_a_qualified_witness_that_then_sticks_to_one_letter_clears_nothing` |
 | P3.3 The pass mark is 3 of 4, and guessing reaches it about 5% of the time | `unit/test_lineup.py::test_the_pass_mark_keeps_luck_near_five_percent`<br>`unit/test_trial.py::test_three_of_four_is_clear[0-False]`<br>`unit/test_trial.py::test_three_of_four_is_clear[2-False]`<br>`unit/test_trial.py::test_three_of_four_is_clear[3-True]`<br>`unit/test_trial.py::test_three_of_four_is_clear[4-True]` |
 | P3.4 The question never contains a file name, a line number, the variable names behind `<value>`, or another suspect's message | `unit/test_lineup.py::test_the_question_gives_nothing_away`<br>`unit/test_lineup.py::test_the_question_never_hints_at_the_answer` |
