@@ -5,14 +5,17 @@ import signal
 import threading
 
 import pytest
+from fake_ai import FakeAI
 from helpers import fits, only, sites_in
 
 from errlineup.analysis import analyse
 from errlineup.cli import main
+from errlineup.controls import questions
 from errlineup.findings import find
 from errlineup.lineup import build
 from errlineup.scanner import scan
 from errlineup.store import Store
+from errlineup.witness import OpenAIWitness
 
 
 def message_of(tmp_path, body, before=""):
@@ -338,3 +341,14 @@ def test_cr26_different_messages_get_different_suspects(tmp_path):
     source = "".join(f"def f_{x}({x}):\n    if {x} > TOP: raise ValueError('no. {n}')\n" for n, x in enumerate(THINGS))
     lineups, _ = build(sites_in(tmp_path, main=source))
     assert len({frozenset(s.card for s in x.suspects) for x in lineups}) > 0.8 * len(lineups)
+
+
+def test_cr27_a_model_behind_an_openai_style_server_is_told_not_to_think():
+    with FakeAI() as ai:
+        OpenAIWitness("tiny", ai.url).pick(questions()[0])
+        assert ai.requests[-1][2]["reasoning_effort"] == "none"
+
+
+def test_cr27_a_model_that_takes_no_temperature_can_be_asked():
+    with FakeAI(trouble="picky") as ai:
+        assert OpenAIWitness("tiny", ai.url).pick(questions()[0]) == questions()[0].answer

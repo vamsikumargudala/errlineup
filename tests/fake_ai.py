@@ -81,6 +81,8 @@ class FakeAI:
                 trouble = outer.trouble
                 if trouble == "no think" and "think" in body:
                     self.reply({"error": '"tiny" does not support "think"'}, 400)
+                elif trouble == "tight-lipped" and "reasoning_effort" in body:
+                    self.reply({"error": "I don't like something about this request"}, 422)
                 elif trouble == "picky" and body.keys() & {"temperature", "seed"}:
                     name = "temperature" if "temperature" in body else "seed"
                     self.reply({"error": {"message": f"Unsupported parameter: '{name}'"}}, 400)

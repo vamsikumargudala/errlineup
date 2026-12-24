@@ -99,12 +99,16 @@ class OpenAIWitness:
         self._http = _Http(url, "the model server", "Check that it is running.", allow_remote, timeout,
                            api_key=os.environ.get(API_KEY_VARIABLE))
         self._url = url
+        # Nice to have. The first ones are the easiest to do without.
         self._extra: dict[str, Any] = {
-            "temperature": 0,
-            "seed": 7,
             "response_format": {"type": "json_schema",
                                 "json_schema": {"name": "pick", "strict": True,
                                                 "schema": SCHEMA | {"additionalProperties": False}}},
+            "seed": 7,
+            "temperature": 0,
+            # A model that thinks first can take minutes per question. Servers have two ways to stop it.
+            "chat_template_kwargs": {"enable_thinking": False},
+            "reasoning_effort": "none",
         }
 
     @property
@@ -125,11 +129,10 @@ class OpenAIWitness:
             return None
 
     def _leave_out(self, refusal: _Refused) -> None:
-        """Some models take no temperature, and some servers no structured replies. We can do without both."""
-        named = {name for name in self._extra if name in str(refusal)}
-        unwanted = named or self._extra.keys() & {"response_format"}  # not every server says what it disliked
-        if not unwanted:
+        """Not every server takes every option. Drop the one it names, or else one after the other."""
+        if not self._extra:
             raise refusal
+        unwanted = [name for name in self._extra if name in str(refusal)] or list(self._extra)[:1]
         self._extra = {name: value for name, value in self._extra.items() if name not in unwanted}
 
 

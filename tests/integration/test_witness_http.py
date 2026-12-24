@@ -90,6 +90,25 @@ def test_models_that_take_no_temperature_are_asked_without_it():
 
 
 @m("P3.7")
+def test_thinking_is_switched_off_in_both_ways_that_servers_know():
+    with FakeAI() as ai:
+        OpenAIWitness("tiny", ai.url).pick(QUESTION)
+        body = ai.requests[-1][2]
+    assert body["reasoning_effort"] == "none"
+    assert body["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+@m("P3.7")
+def test_a_server_that_does_not_say_what_it_dislikes_gets_fewer_options_each_time():
+    with FakeAI(trouble="tight-lipped") as ai:
+        witness = OpenAIWitness("tiny", ai.url)
+        assert witness.pick(QUESTION) == QUESTION.answer
+        assert witness.pick(QUESTION) == QUESTION.answer
+        extras = [len(body.keys() - {"model", "messages"}) for _, _, body in ai.requests]
+    assert extras == [5, 4, 3, 2, 1, 0, 0], "what works is remembered"
+
+
+@m("P3.7")
 @pytest.mark.parametrize("kind", [OllamaWitness, OpenAIWitness])
 @pytest.mark.parametrize(
     ("trouble", "says"),
