@@ -147,8 +147,9 @@ def f(a):
         raise ValueError("the disk is full")
 """)
     with FakeAI(knows_everything(project / "ok.py")) as ai:
-        code, out, _ = errlineup(capsys, "lineup", "ok.py", "--model", "tiny", "--url", ai.url, "--strict")
+        code, out, err = errlineup(capsys, "lineup", "ok.py", "--model", "tiny", "--url", ai.url, "--strict")
     assert code == 0
+    assert err == "", "progress is only for a terminal"
     assert "4 of 4 judged messages are clear." in out
     assert (project / ".errlineup" / "results.db").exists()
     assert (project / ".errlineup" / ".gitignore").exists()
@@ -222,6 +223,18 @@ def test_openai_api_limit_and_details(project, capsys):
     assert "\n  it is past the --limit" in out
 
 
+@m("P4.3")
+@pytest.mark.parametrize(("limit", "code"), [("1", 1), ("0", 2), ("-1", 2), ("x", 2)])
+def test_the_smallest_limit_is_one(project, capsys, limit, code):
+    with FakeAI(knows_everything(project)) as ai:
+        args = "lineup", "shop", "--model", "tiny", "--url", ai.url, "--limit", limit
+        if code == 2:
+            with pytest.raises(SystemExit, match="2"):
+                main(list(args))
+        else:
+            assert "1 of 1 judged message is clear" in errlineup(capsys, *args)[1]
+
+
 # settings
 
 
@@ -275,6 +288,18 @@ def test_show_explains_what_is_not_asked(project, capsys):
 
 
 @m("P4.5")
+def test_show_covers_every_message_on_the_line(project, capsys):
+    (project / "shop" / "more.py").write_text("def f(x):\n    if x: raise ValueError\n    log.error('no tea'); raise KeyError('no cup')\n")
+    _, out, _ = errlineup(capsys, "show", "shop/more.py:3", "shop")
+    assert "no tea" in out
+    assert "no cup" in out
+    (project / "shop" / "more.py").write_text("def f(x):\n    log.error(x); raise KeyError('no cup')\n")
+    _, out, _ = errlineup(capsys, "show", "shop/more.py:2", "shop")
+    assert "No question is asked" in out
+    assert "KeyError: no cup" in out
+
+
+@m("P4.5")
 @pytest.mark.parametrize(("at", "says"), [("shop/cart.py:22", "Nearby: shop/cart.py:21"), ("cart.py", "expected FILE:LINE"),
                                           ("shop/cart.py:x", "expected FILE:LINE"), ("zzz.py:1", "no error message at zzz.py:1\n")])
 def test_show_helps_when_the_place_is_wrong(project, capsys, at, says):
@@ -313,6 +338,49 @@ def test_ctrl_c_keeps_what_was_answered(project, capsys):
         assert "the next run continues from here" in err
         _, out, _ = errlineup(capsys, "lineup", "shop", "--model", "tiny", "--url", ai.url, "--format", "json")
         assert json.loads(out)["trial"]["remembered"] == 20
+
+
+@pytest.mark.parametrize(("host", "warned"), [("127.0.0.1", False), ("localhost", False), ("0.0.0.0", True)])
+def test_serving_to_the_network_comes_with_a_warning(project, capsys, monkeypatch, host, warned):
+    from errlineup.web.server import Dashboard
+
+    monkeypatch.setattr(Dashboard, "serve_forever", lambda self: None)
+    code, out, err = errlineup(capsys, "serve", "shop", "--host", host, "--port", "0")
+    assert code == 0
+    assert out.startswith("Dashboard: http://localhost:")
+    assert ("Anyone who can reach this machine" in err) is warned
+
+
+@pytest.mark.parametrize(("seconds", "code"), [("9", 1), ("0.3", 3)])
+def test_the_timeout_is_used(project, capsys, seconds, code):
+    with FakeAI() as ai:
+        assert errlineup(capsys, "lineup", "shop", "--model", "tiny", "--url", ai.url, "--timeout", seconds)[0] == 1
+        ai.trouble = "slow"
+        ai.model = "other"
+        args = "lineup", "shop", "--model", "other", "--url", ai.url, "--timeout", seconds, "--limit", "1"
+        if code == 3:
+            assert errlineup(capsys, *args)[0] == 3
+
+
+@pytest.mark.parametrize(("flag", "setting", "logs"), [([], "", True), (["--no-logs"], "", False),
+                                                       ([], "logs = false", False)])
+def test_the_dashboard_rescans_with_the_same_options(project, capsys, monkeypatch, flag, setting, logs):
+    from errlineup.web.server import Dashboard
+
+    (project / "pyproject.toml").write_text(f"[tool.errlineup]\n{setting}\n")
+    counts = []
+    monkeypatch.setattr(Dashboard, "serve_forever",
+                        lambda self: counts.extend([self.results()["messages"], self.rescan()["messages"]]))
+    assert errlineup(capsys, "serve", "shop", "--port", "0", *flag)[0] == 0
+    everything = len(scan(project / "shop").sites)
+    assert counts[0] == counts[1]
+    assert (counts[0] == everything) is logs
+
+
+def test_without_a_command_it_explains_itself(capsys):
+    with pytest.raises(SystemExit, match="2"):
+        main([])
+    assert "usage: errlineup" in capsys.readouterr().err
 
 
 def test_version(capsys):

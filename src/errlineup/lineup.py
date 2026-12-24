@@ -69,7 +69,7 @@ class LineupMaker:
         if site.silent:
             return "it has no message"
         if site.dynamic:
-            return "its message is only known at run time"
+            return "its message can't be read from the code"
         if site.fingerprint in self._twins:
             return "it is already reported as a twin"
         return None

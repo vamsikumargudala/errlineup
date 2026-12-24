@@ -74,6 +74,13 @@ def test_same_text_that_is_not_a_twin(tmp_path, first, second, text, why_fine):
 
 
 @m("P2.6")
+@pytest.mark.parametrize(("text", "twin"), [("the port is no good", False), ("this is no good", True)])
+def test_a_text_that_names_one_of_two_checks_is_not_a_twin(tmp_path, text, twin):
+    body = f'if port:\n    raise ValueError("{text}")\nif mode:\n    raise ValueError("{text}")'
+    assert codes(tmp_path, body) == (["twin"] if twin else [])
+
+
+@m("P2.6")
 def test_same_text_with_another_type_is_not_a_twin(tmp_path):
     assert codes(tmp_path, 'if mode:\n    raise ValueError("bad")\nif port:\n    raise TypeError("bad")') == []
 
@@ -85,6 +92,7 @@ def test_twin_identity_survives_line_moves(tmp_path):
     after, = find(sites_in(tmp_path, main="\n\n\n" + source))
     assert before.sites[0].line != after.sites[0].line
     assert before.fingerprint == after.fingerprint
+    assert len(before.fingerprint) == 16
 
 
 # withheld
@@ -113,6 +121,9 @@ def test_withheld(tmp_path, test):
         ("not value", "no good"),
         ("value.closed", "no good"),
         ("mode in ('a', 'b')", "no good"),
+        ("mode != None", "no good"),
+        ("mode != True", "no good"),
+        ("LIMIT > MODES.SIZE", "no good"),
         ("port > limit", "{name}"),
     ],
 )
@@ -133,6 +144,13 @@ def test_withheld_names_the_value_and_is_only_advice(tmp_path):
     finding, = find(sites)
     assert "`mode`" in finding.advice
     assert not finding.fails
+
+
+@m("P2.6")
+def test_constants_are_not_suggested_because_readers_can_look_them_up(tmp_path):
+    source = 'class A:\n    def f(self, port):\n        if port > self.MAX_PORT:\n            raise ValueError("no good")\n'
+    finding, = find(sites_in(tmp_path, main=source))
+    assert finding.advice == "Say what `port` was."
 
 
 @m("P2.6")
@@ -167,6 +185,10 @@ def test_words_split_identifiers_and_drop_endings():
     assert words("HTTPServer entries 404") == {"http", "server", "entry", "404"}
     assert words("closed") == words("closing") == words("close")
     assert words("the of is") == frozenset()
+
+
+def test_words_ignore_single_letters_but_keep_digits():
+    assert words("x = y2 a b") == {"2"}
 
 
 def test_names_the_cause_needs_a_telling_word():

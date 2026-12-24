@@ -4,6 +4,7 @@ import http.client
 import json
 import re
 import shutil
+import socket
 import threading
 
 import pytest
@@ -93,6 +94,18 @@ def test_verdicts_follow_the_code(site):
     assert "ValueError: unsupported currency" not in {v["site"]["statement"] for v in data["trial"]["verdicts"]}
     moved = next(v for v in data["trial"]["verdicts"] if "whole order" in v["site"]["statement"])
     assert moved["site"]["line"] == 38
+
+
+@m("P4.6")
+def test_an_unjudged_message_that_is_gone_is_not_listed(site):
+    unjudged = site.judge().unjudged
+    listed = site.ask("GET", "/api/results")[2]["trial"]["unjudged"]
+    assert len(listed) == len(unjudged) > 1
+    gone = listed[0]["site"]["file"]
+    (site.root / gone).write_text("")
+    left = site.ask("POST", "/api/rescan")[2]["trial"]["unjudged"]
+    assert left == [] or all(u["site"]["file"] != gone for u in left)
+    assert len(left) == sum(u["site"]["file"] != gone for u in listed)
 
 
 @m("P4.6")
@@ -189,6 +202,27 @@ def test_unknown_host_names_are_refused(site, host, path):
     status, _, body = site.ask("GET", path, Host=host)
     assert status == 403
     assert "unknown host name" in body["error"]
+
+
+@m("P4.7")
+@pytest.mark.parametrize(
+    "request_text",
+    [
+        "GET /api/results HTTP/1.1\r\nHost: evil.example\r\n\r\n",
+        "POST /api/rescan HTTP/1.1\r\nHost: evil.example\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+        "POST /api/rescan HTTP/1.1\r\nHost: localhost\r\nOrigin: http://evil.example\r\n"
+        "Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}",
+    ],
+)
+def test_a_refused_request_gets_one_short_reply_and_nothing_else(site, request_text):
+    with socket.create_connection(("127.0.0.1", site.port), timeout=5) as raw:
+        raw.sendall(request_text.encode())
+        reply = b""
+        while chunk := raw.recv(65536):
+            reply += chunk
+    assert reply.startswith(b"HTTP/1.0 403") or reply.startswith(b"HTTP/1.1 403")
+    assert reply.count(b"HTTP/1.") == 1
+    assert b"cart.py" not in reply
 
 
 @m("P4.7")

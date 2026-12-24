@@ -47,6 +47,8 @@ def test_new_folder_is_kept_out_of_git_and_an_existing_one_is_left_alone(tmp_pat
     assert (tmp_path / ".errlineup" / ".gitignore").read_text() == "*\n"
     Store(tmp_path / "results.db").close()
     assert not (tmp_path / ".gitignore").exists()
+    Store(tmp_path / "a" / "deep" / "place" / "results.db").close()
+    assert (tmp_path / "a" / "deep" / "place" / "results.db").is_file()
 
 
 @pytest.mark.milestone("P1.5")

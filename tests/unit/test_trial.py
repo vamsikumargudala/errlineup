@@ -106,6 +106,14 @@ def test_limit_judges_the_first_few_and_says_so(shop, store):
     assert sum(why == "it is past the --limit" for _, why in trial.unjudged) >= 8
 
 
+def test_without_a_limit_every_message_ends_up_in_one_place(shop, store):
+    sites = scan(shop).sites
+    trial = run(sites, Scripted(right), store)
+    judged, unjudged = [v.site for v in trial.verdicts], [s for s, _ in trial.unjudged]
+    assert not set(judged) & set(unjudged)
+    assert sorted(s.fingerprint for s in judged + unjudged) == sorted(s.fingerprint for s in sites)
+
+
 def test_progress_is_reported(shop, store):
     seen = []
     run(scan(shop).sites, Scripted(right), store, limit=3, progress=lambda *a: seen.append(a))

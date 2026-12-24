@@ -69,6 +69,50 @@ def test_errors_of_the_same_type_are_preferred_as_decoys(tmp_path):
 
 
 @m("P3.1")
+def test_rare_words_count_more_and_the_closest_fill_up_from_other_types(tmp_path):
+    lines = [f"    if order.kind_{w}:\n        raise TypeError('about {w}')" for w in
+             ("apple", "pear", "plum", "fig", "date", "lime")]
+    source = "def f(order):\n" + "\n".join(lines) + "\n    if order.x:\n        raise ValueError('order with a plum and a fig')\n"
+    lineups, _ = build(sites_in(tmp_path, a=source))
+    lineup = next(x for x in lineups if x.site.label == "ValueError")
+    others = {s.message for s in lineup.suspects if s != lineup.site}
+    assert {"about plum", "about fig"} <= others
+
+
+@m("P3.1")
+def test_a_long_card_is_not_close_just_because_it_is_long(tmp_path):
+    lines = [f"    if order.{w}:\n        raise ValueError('about {w}')" for w in ("pear", "plum", "fig", "date")]
+    long = " or ".join(f"order.{w}" for w in ("lime", "kiwi", "peach", "melon", "mango", "grape", "berry", "nut"))
+    source = ("def f(order):\n" + "\n".join(lines) + f"\n    if {long}:\n        raise ValueError('about the rest')\n"
+              "    if order.x:\n        raise ValueError('no lime with a pear, plum or fig')\n")
+    lineups, _ = build(sites_in(tmp_path, a=source))
+    lineup = next(x for x in lineups if "no lime" in x.site.statement)
+    assert "about the rest" not in {s.message for s in lineup.suspects}
+
+
+@m("P3.1")
+def test_errors_without_a_readable_message_are_never_decoys(tmp_path):
+    source = NET + "".join(f"""
+    def g{i}(address, text):
+        if address.port == {i}:
+            raise ValueError(text)
+        if address.port.range == {i}:
+            raise ValueError
+    """ for i in range(5))
+    lineups, _ = build(sites_in(tmp_path, a=source))
+    assert lineups
+    assert not any(s.dynamic or s.silent for x in lineups for s in x.suspects)
+
+
+@m("P3.4")
+def test_value_is_explained_only_when_it_appears(tmp_path):
+    texts = [x.question(0).text for x in build(sites_in(tmp_path, a=NET))[0]]
+    note = "<value> stands for a real value"
+    assert {note in t for t in texts} == {True, False}
+    assert all((note in t) == ("<value> is out of range" in t) for t in texts)
+
+
+@m("P3.1")
 def test_the_same_code_gives_the_same_lineups_in_any_order(shop):
     sites = scan(shop).sites
     first = {x.site.fingerprint: x.question(0).text for x in build(sites)[0]}
@@ -88,7 +132,7 @@ def test_what_cannot_be_judged_is_listed_with_a_reason(tmp_path):
     lineups, unjudged = build(sites, twins=[twin])
     assert len(lineups) == 5
     assert {why for _, why in unjudged} == {
-        "it has no message", "its message is only known at run time", "it is already reported as a twin"}
+        "it has no message", "its message can't be read from the code", "it is already reported as a twin"}
 
 
 @m("P3.1")

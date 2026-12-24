@@ -59,6 +59,22 @@ def test_singular_and_empty_wording(tmp_path):
 
 
 @m("P4.1")
+def test_a_finding_about_one_place_is_told_once(tmp_path):
+    (tmp_path / "a.py").write_text("def f(port):\n    if port > 9:\n        raise ValueError\n")
+    text = report.scan_text(report.collect(analyse(tmp_path)), strict=False, show_advice=False)
+    assert text.split("\n\n")[0].splitlines()[1:] == [
+        "  silent: A reader only sees `ValueError`.", "  Say what went wrong and with which value."]
+
+
+@m("P4.3")
+def test_nothing_is_said_about_unjudged_messages_when_there_are_none(shop):
+    data = judged(shop, lambda q: q.answer)
+    assert "couldn't be judged" in report.lineup_text(data, strict=False, details=False)
+    data["trial"]["unjudged"] = []
+    assert "couldn't be judged" not in report.lineup_text(data, strict=False, details=False)
+
+
+@m("P4.1")
 def test_json_holds_everything_the_text_does(shop):
     data = json.loads(report.as_json(judged(shop, wrong_about("unsupported"))))
     assert data["format"] == 1
@@ -123,6 +139,28 @@ def test_the_lineup_report_shows_both_causes(shop):
     assert "13 judged messages are clear" in text.replace("12 of ", "")
     assert "4  it is already reported as a twin" in text
     assert "3 more must change whatever the model says." in text
+    assert "Not judged" not in text
+    assert "KeyError\n  it has no message" not in text
+    more = report.lineup_text(judged(shop, wrong_about("unsupported")), strict=False, details=True)
+    assert "KeyError\n  it has no message" in more
+
+
+@m("P4.2")
+def test_everything_accepted_is_counted(shop, tmp_path):
+    analysis = analyse(shop)
+    trial = run(analysis.result.sites, Scripted(wrong_about("unsupported")), Store(":memory:"), twins=analysis.twins)
+    report.write_baseline(report.collect(analysis, trial), tmp_path / "b.json")
+    accepted = report.read_baseline(tmp_path / "b.json")
+    text = report.lineup_text(report.collect(analysis, trial, accepted), strict=True, details=False)
+    assert "7 accepted by the baseline." in text
+    assert "must change" not in text
+
+
+@m("P4.2")
+def test_the_baseline_keeps_other_scripts_readable(tmp_path):
+    (tmp_path / "a.py").write_text('def f(p):\n    if p > L:\n        raise V("zu groß 大")\n', encoding="utf-8")
+    report.write_baseline(report.collect(analyse(tmp_path)), tmp_path / "b.json")
+    assert "zu groß 大" in (tmp_path / "b.json").read_text(encoding="utf-8")
 
 
 @m("P4.3")

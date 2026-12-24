@@ -44,6 +44,18 @@ def raised(tmp_path, body, before="", kind="def", **files):
         ('raise HTTPException(HTTPStatus.GONE)', "HTTPException: 410"),
         ('raise PydanticError("bad_port", "port is out of range")', "PydanticError: port is out of range"),
         ('raise ValueError("at most %05.1f" % LIMIT)', "ValueError: at most <value>"),
+        ('raise ValueError("at most " + str(LIMIT))', "ValueError: at most 10"),
+        ('raise ValueError("it is " + repr(BAD))', "ValueError: it is <value>"),
+        ('raise ValueError(f"it is {BAD!r}")', "ValueError: it is <value>"),
+        ('raise ValueError(f"it is {BAD!s}")', "ValueError: it is bad thing"),
+        ('raise ValueError(f"at most {LIMIT:05}")', "ValueError: at most <value>"),
+        ('raise ValueError("at most {:>5}".format(LIMIT))', "ValueError: at most <value>"),
+        ('raise ValueError("at most {}".format(LIMIT))', "ValueError: at most 10"),
+        ('raise ValueError("value bad".strip(name))', "ValueError: <value>"),
+        ('raise ValueError(HOST)', "ValueError: host <value> is down"),
+        ('msg: str = "bad port"\nraise ValueError(msg)', "ValueError: bad port"),
+        ('msg: str\nmsg = "bad port"\nraise ValueError(msg)', "ValueError: bad port"),
+        ('raise HTTPException(HTTPStatus.NO_SUCH_THING)', "HTTPException: <value>"),
         ('raise ValueError(ngettext("one port", "many ports", port))', "ValueError: many ports"),
         ('raise ValueError("bad port".replace("port", name))', "ValueError: <value>"),
         ('raise ValueError(" bad {} ".format(port).strip())', "ValueError: bad <value>"),
@@ -56,7 +68,7 @@ def raised(tmp_path, body, before="", kind="def", **files):
     ],
 )
 def test_message_forms(tmp_path, body, expected):
-    before = 'BAD = "bad thing"\nLIMIT = 10\n'
+    before = 'BAD = "bad thing"\nLIMIT = 10\nHOST = f"host {find()} is down"\n'
     assert raised(tmp_path, body, before).statement == expected
 
 
@@ -97,7 +109,7 @@ raise ValueError(msg)
 
 
 @m("P2.1")
-@pytest.mark.parametrize("change", ["msg = [name][0]", "msg, x = name, 1", "msg += name", "del msg\nmsg = go()",
+@pytest.mark.parametrize("change", ["msg = [name][0]", "msg *= 2", "msg -= name", "msg: str = name", "msg, x = name, 1", "msg += name", "del msg\nmsg = go()",
                                     "import msg", "for msg in items:\n    pass"])
 def test_a_message_that_changes_later_is_not_the_old_one(tmp_path, change):
     site = raised(tmp_path, f'msg = "old"\n{change}\nraise ValueError(msg)')
@@ -172,7 +184,21 @@ def test_two_classes_with_one_name_are_not_mixed_up(tmp_path):
     one = 'class E(Exception):\n    def __init__(self):\n        super().__init__("one")\n'
     two = one.replace('"one"', '"two"')
     sites = sites_in(tmp_path, a=one + "def f():\n    raise E()\n", b=two, c="def g():\n    raise E()\n")
-    assert [s.statement for s in sites] == ["E: one", "E"]
+    assert [s.statement for s in sites] == ["E: one", "E: <value>"]
+
+
+@m("P2.2")
+def test_classes_that_inherit_from_each_other_are_survived(tmp_path):
+    source = "class A(B):\n    pass\nclass B(A):\n    pass\ndef f():\n    raise A()\n"
+    assert only(sites_in(tmp_path, main=source)).statement == "A: <value>"
+
+
+@m("P2.1")
+def test_a_very_long_message_is_cut(tmp_path):
+    site = raised(tmp_path, f'raise ValueError("{"word " * 200}")')
+    assert len(site.message) <= 400
+    assert site.message.endswith("word…")
+    assert raised(tmp_path, f'raise ValueError("{"x" * 400}")').message == "x" * 400
 
 
 # Conditions
@@ -217,11 +243,31 @@ def test_two_classes_with_one_name_are_not_mixed_up(tmp_path):
         ('try:\n return 1\nfinally:\n return 2\nraise V("m")', None),
         ('try:\n return 1\nexcept OSError:\n return 2\nraise V("m")', None),
         ('match name:\n case "a":\n  return 1\n case "b":\n  go()\nraise V("m")', None),
+        ('if port:\n for i in items:\n  if i:\n   break\n else:\n  go()\nraise V("m")', None),
+        ('if port:\n try:\n  go()\n finally:\n  go()\nraise V("m")', None),
+        ('for i in items:\n def inner():\n  return 1\nraise V("m")', None),
     ],
 )
 def test_conditions(tmp_path, body, when):
     site = raised(tmp_path, body, kind="async def" if "await" in body else "def")
     assert site.card == (f"In `work`, when {when}" if when else "In `work`, with no condition")
+
+
+@m("P2.3")
+@pytest.mark.parametrize(
+    ("body", "trigger"),
+    [
+        ('if port:\n if port > 9:\n  raise V("m")', "`port > 9`"),
+        ('if name == "a":\n return 1\nif name == "b":\n return 2\nraise V("m")', "`name != 'a'` and `name != 'b'`"),
+        ('if port:\n if name:\n  return\n raise V("m")', "`not name`"),
+        ('if port:\n for i in items:\n  raise V("m")', "`port`"),
+        ('for i in items:\n raise V("m")', "looping over `items`"),
+        ('for i in items:\n if i:\n  continue\n raise V("m")', "`not i`"),
+        ('raise V("m")', ""),
+    ],
+)
+def test_the_trigger_is_the_nearest_reason(tmp_path, body, trigger):
+    assert raised(tmp_path, body).trigger == trigger
 
 
 @m("P2.3")
@@ -271,6 +317,9 @@ def test_long_conditions_are_shortened(tmp_path):
         'try:\n raise ValueError("inner")\nexcept ValueError:\n return None',
         'try:\n raise KeyError("inner")\nexcept LookupError:\n return None',
         'try:\n raise ValueError("inner")\nexcept Exception:\n return None',
+        'try:\n raise OutOfStock("inner")\nexcept OutOfStock:\n return None',
+        'try:\n raise ValueError("inner")\nexcept ValueError as e:\n port = name\n return None',
+        'try:\n raise OutOfStock("inner")\nexcept:\n return None',
         "assert port",
     ],
 )
@@ -336,6 +385,11 @@ def test_tests_and_environments_are_skipped_unless_asked_for(tmp_path):
         ('logging.error(f"lost {name}")', "ERROR lost <value>"),
         ('_LOGGER.error("lost", extra={"name": name})', "ERROR lost"),
         ('logger.error("lost", exc_info=False)', "ERROR lost"),
+        ('logger.error("100%% sure")', "ERROR 100%% sure"),
+        ('logger.error("100%% of %s", name)', "ERROR 100% of <value>"),
+        ('logger.error("%s and %s", name)', "ERROR <value> and <value>"),
+        ('logger.error("%s of %s", name, "main")', "ERROR <value> of main"),
+        ('logger.error()', "ERROR"),
     ],
 )
 def test_log_calls(tmp_path, call, expected):
@@ -357,3 +411,66 @@ def test_logs_can_be_turned_off(tmp_path):
     from errlineup.scanner import scan
     (tmp_path / "a.py").write_text('logger.error("x")\n')
     assert scan(tmp_path, logs=False).sites == []
+
+
+# Gaps that mutation testing found: each of these could break without any other test noticing
+
+
+@m("P2.1")
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ('msg = "one"\nif port:\n    msg = "two"\nraise ValueError(msg)', "ValueError: <value>"),
+        ('if port:\n    msg = "same"\nelse:\n    msg = "same"\nraise ValueError(msg)', "ValueError: same"),
+        ('if port:\n    msg = "one"\nelse:\n    return\nraise ValueError(msg)', "ValueError: one"),
+        ('match port:\n    case 1:\n        msg = "one"\n    case _:\n        return\nraise ValueError(msg)',
+         "ValueError: one"),
+        ('msg = "no file"\nif port:\n    msg += f" at {port}"\nraise ValueError(msg)', "ValueError: no file <value>"),
+        ('msg = "no file"\nif port:\n    msg += "s"\nraise ValueError(msg)', "ValueError: <value>"),
+        ('msg = "no file"\nif port:\n    msg += " here"\nelif name:\n    msg += " there"\nraise ValueError(msg)',
+         "ValueError: no file <value>"),
+        ('msg = "bad: "\nmsg += name\nraise ValueError(msg)', "ValueError: bad: <value>"),
+        ('tries = 1\ntries += 1\nraise ValueError(f"gave up after {tries}")', "ValueError: gave up after <value>"),
+        ('msg = "no "\nmsg *= 2\nraise ValueError(msg)', "ValueError: <value>"),
+        ('raise ValueError("unknown: " + ", ".join(items))', "ValueError: unknown: <value>"),
+        ('raise ValueError("{} of {}".format("one", "two"))', "ValueError: one of two"),
+        ('raise ValueError("{0} and {1}".format("one"))', "ValueError: one and <value>"),
+        ('raise ValueError("at most %5d and %-3s." % (7, "a"))', "ValueError: at most <value> and <value>."),
+        ('raise ValueError("0" or "none")', "ValueError: 0"),
+        (f'raise ValueError(0x{"f" * 5000})', "ValueError: <value>"),
+        ('raise ValueError("%s, %s, %s" % ("a", *items, "b"))', "ValueError: a, <value>, <value>"),
+        ('raise ValueError("{}, {}, {}".format("a", *items, "b"))', "ValueError: a, <value>, <value>"),
+        ('raise ValueError(None or "none")', "ValueError: none"),
+        ('raise ValueError(f"no {port} " .strip())', "ValueError: no <value>"),
+    ],
+)
+def test_more_message_forms(tmp_path, body, expected):
+    assert raised(tmp_path, body).statement == expected
+
+
+@m("P2.3")
+@pytest.mark.parametrize(
+    ("body", "when"),
+    [
+        ("if port:\n    while name:\n        port()\nelse:\n    return\nraise ValueError('x')", ["`port`", "`not name`"]),
+        ("if port:\n    while True:\n        port()\nraise ValueError('x')", ["`not port`"]),
+        ("if port:\n    while True:\n        break\nraise ValueError('x')", []),
+        ("match port:\n    case 1:\n        pass\n    case _:\n        pass\nraise ValueError('x')", []),
+        ("match port:\n    case 1:\n        return\nraise ValueError('x')", ["`port` matches none of the known cases"]),
+        ("if port:\n    while True:\n        for i in items:\n            break\nraise ValueError('x')", ["`not port`"]),
+        ("if port:\n    while True:\n        for i in items:\n            pass\n        break\nraise ValueError('x')", []),
+        ("if port:\n    while True:\n        def stop():\n            pass\n        break\nraise ValueError('x')", []),
+        ("if port:\n    while True:\n        for i in items:\n            pass\n        else:\n            break\n"
+         "raise ValueError('x')", []),
+        ("if port > 1:\n if port > 2:\n  if port > 3:\n   if port > 4:\n    if port > 5:\n     raise ValueError('x')",
+         ["`port > 2`", "`port > 3`", "`port > 4`", "`port > 5`"]),
+    ],
+)
+def test_what_holds_after_loops_and_matches(tmp_path, body, when):
+    assert list(raised(tmp_path, body).conditions) == when
+
+
+@m("P2.6")
+def test_variables_of_a_comprehension_are_not_the_readers_business(tmp_path):
+    site = raised(tmp_path, 'raise ValueError(f"bad: {[i.name for i in items]}")')
+    assert site.mentioned == ("items",)

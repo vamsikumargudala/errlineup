@@ -10,8 +10,8 @@ import random
 import re
 
 import pytest
+from helpers import fits
 
-from errlineup.models import VALUE
 from errlineup.scanner import scan
 
 PROGRAMS = int(os.environ.get("ERRLINEUP_FUZZ_PROGRAMS", "250"))
@@ -220,12 +220,130 @@ def test_every_predicted_message_is_what_python_shows(tmp_path):
         for args in ((0, "s p"), (5, "")):
             with pytest.raises(Exception) as caught:
                 space["f"](*args)
-            real = " ".join(str(caught.value).split())
+            real = str(caught.value)
             assert type(caught.value).__name__ == site.label, body
-            pattern = "".join(".*" if part == VALUE else re.escape(part).replace(r"\ ", r"\s*")
-                              for part in re.split(f"({VALUE})", said))
-            assert re.fullmatch(pattern, real), f"{body}\n  predicted: {said}\n  real:      {real}"
+            assert fits(said, real), f"{body}\n  predicted: {said}\n  real:      {real}"
             checked += 1
-            exact += said == real
+            exact += said == " ".join(real.split())
     assert checked == PROGRAMS * 8
     assert exact > checked / 5
+
+
+class Families:
+    """Writes exception classes that decide their text in every way we claim to follow."""
+
+    WORDS = ("no such port", "E1", "disk is full", "", "100%")
+    SHAPES = (
+        [("A", "{base}")],
+        [("A", "{base}"), ("B", "A")],
+        [("M", ""), ("A", "{base}, M")],
+        [("M", ""), ("A", "M, {base}")],
+        [("A", "{base}"), ("B", "A"), ("C", "A"), ("D", "B, C")],
+    )
+
+    def __init__(self, seed):
+        self.rng = random.Random(seed)
+
+    def word(self):
+        return repr(self.rng.choice(self.WORDS))
+
+    def text(self, names):
+        """An expression for a message that may use one of these variables."""
+        name = self.rng.choice(names) if names else "'k'"
+        return self.rng.choice([self.word(), name, f"'got ' + str({name})", f"'%s is bad' % ({name},)",
+                                f"'{{}} left'.format({name})", f"({name} or 'nothing')"])
+
+    def step(self, names, name, parents, rest):
+        """One statement of `__init__`. Adds what it defines to `names`."""
+        rng, value = self.rng, self.text(names)
+        some = rng.choice(names) if names else "self"
+        given = rng.choice(["", value, value, f"{value}, {self.text(names)}", *(["*args"] if "*args" in rest else [])])
+        call = rng.choice([f"super().__init__({given})", f"super({name}, self).__init__({given})",
+                           f"{rng.choice(parents)}.__init__(self, {given})"])
+        target = rng.choice(["self.message", "self.code", "msg"])
+        kind = rng.choices(["set", "pair", "add", "change", "leave", "call", "maybe", "loop", "default", "args"],
+                           [22, 5, 5, 4, 4, 32, 9, 3, 10, 6])[0]
+        if kind in ("set", "pair"):
+            names.append(target)
+            return [f"{target} = {value}" if kind == "set" else f"{target}, self.code = {value}, {some}"]
+        if kind == "add":
+            return [f"msg = str({some})", f"msg += {self.word()}"]
+        if kind == "leave":
+            return [f"if {some}:", "    return"]
+        if kind == "maybe":
+            return [f"if {some}:", f"    {call}", "else:", f"    super().__init__({self.text(names)})"]
+        if kind == "loop":
+            return ["for _ in range(1):", f"    {call}"]
+        if kind == "default":
+            return [f"if {some} is None:", f"    {some} = {self.word()}"] if names else ["pass"]
+        return {"change": ["self.change()"], "call": [call], "args": [f"self.args = ({value}, {some})[:{rng.choice([1, 2])}]"
+                if rng.random() < 0.2 else f"self.args = ({value},)"]}[kind]
+
+    def cls(self, name, parents):
+        """The source of a class, and what its `__init__` takes (None if it has none)."""
+        rng, lines, names, takes = self.rng, [], [], None
+        if rng.random() < 0.4:
+            lines += [f"    message = {self.word()}"]
+            names += ["self.message"]
+        if rng.random() < 0.6:
+            params, rest = ["a", "b"][: rng.randint(0, 2)], rng.choice(["", "", "*args", "**kw", "*args, **kw"])
+            default = rng.choice(["", "", "=None", "='thing'"])
+            takes = (params, default, rest)
+            inside = [*names, *params]
+            signature = ", ".join(["self", *(p + default for p in params), *([rest] if rest else [])])
+            lines += [f"    def __init__({signature}):"]
+            for _ in range(rng.randint(1, 4)):
+                lines += ["        " + x for x in self.step(inside, name, parents or ["object"], rest)]
+            names = [n for n in dict.fromkeys(inside) if n.startswith("self.")]
+        if rng.random() < 0.3:
+            some = rng.choice(names) if names else "self.args"
+            lines += ["    def __str__(self):", *("        " + x for x in rng.choice([
+                [f"return str({self.text(names)})"], ["return super().__str__()"], ["return f'[{super().__str__()}]'"],
+                ["return str(self.args[0]) if self.args else 'none'"], ["for x in self.args:", "    return 'a'", "return 'b'"],
+                [f"if {some}:", "    return 'first text'", "return 'second text'"],
+                [f"out = str({self.text(names)})", f"if {some}:", "    out += ' and more'", "return out"]]))]
+        lines += ["    def change(self):", "        self.message = 'changed'"]
+        return [f"class {name}({', '.join(parents)}):", *lines], takes
+
+    def program(self):
+        rng, lines, takes = self.rng, [], {}
+        base = rng.choice(["Exception", "ValueError", "RuntimeError"])
+        for name, above in rng.choice(self.SHAPES):
+            parents = [p for p in above.format(base=base).split(", ") if p]
+            source, own = self.cls(name, parents)
+            lines += source
+            takes[name] = own or next((takes[p] for p in parents if takes.get(p)), None)
+        params, default, rest = takes[name] or (["a"] * rng.randint(0, 3), "", "")
+        values = [rng.choice(["n", "s", "3", "None", self.word()]) for _ in params]
+        if default and rng.random() < 0.5:
+            values = values[:-1]
+        if "*args" in rest and len(values) == len(params):
+            values += rng.choice([[], ["n"], ["*(s, 1)"]])
+        return "\n".join([*lines, "def f(n, s):", f"    raise {name}({', '.join(values)})"]) + "\n"
+
+
+@pytest.mark.milestone("P2.2")
+def test_every_exception_class_shows_what_we_predict(tmp_path):
+    writer, file, checked, exact = Families(20261224), tmp_path / "program.py", 0, 0
+    for _ in range(PROGRAMS * 4):
+        source = writer.program()
+        file.write_text(source, encoding="utf-8")
+        site = scan(file).sites[-1]
+        assert site.function == "f"
+        space: dict = {}
+        exec(compile(source, "program", "exec"), space)  # noqa: S102
+        for args in ((0, "s p"), (5, ""), (None, "é")):
+            with pytest.raises(Exception) as caught:
+                space["f"](*args)
+            error = caught.value
+            if caught.traceback[-1].name != "f" or type(error).__name__ != site.label:
+                continue  # the class can't be made this way
+            try:
+                real = str(error)
+            except Exception:  # noqa: S112
+                continue  # a `__str__` that returns None, for example
+            assert fits(site.message, real), f"{source}\n  predicted: {site.message}\n  real:      {real}"
+            checked += 1
+            exact += (site.message or "") == " ".join(real.split())
+    assert checked > PROGRAMS * 8
+    assert exact > checked / 2

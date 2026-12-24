@@ -164,8 +164,8 @@ function renderResults() {
     if (sorted.length) {
       parts.push(section(
         chosenHeight === null ? "Messages a reader can't place" : `Picked right ${chosenHeight} of 4 times`,
-        chosenHeight === null ? "This is the model's opinion. About 1 in 20 vague messages passes by luck, and a small "
-          + "model can stumble over a good one." : null,
+        chosenHeight === null ? "This is the model's opinion. A small model can stumble over a good message, and a good "
+          + "model still guesses some vague ones right." : null,
         sorted.map(verdictEntry)));
     }
   }

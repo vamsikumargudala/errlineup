@@ -1,6 +1,6 @@
 # errlineup design (version 2)
 
-Status: approved after [review](DESIGN_REVIEW.md). Changes from draft 1 are tagged R1 to R10.
+Status: approved after [review](DESIGN_REVIEW.md). Changes from draft 1 are tagged R1 to R16.
 
 ## Problem
 
@@ -16,7 +16,8 @@ The reader is a local AI model, or you.
 
 ```
 source files
-    |  scanner.py      finds every error, its message and its trigger
+    |  scanner.py      finds every error and its trigger
+    |  errortext.py    works out the text its class shows
     v
   sites  ----------->  findings.py    silent, twin, withheld  (proven or advice, no AI)
     |
@@ -46,7 +47,9 @@ source files
 
 Uses `ast` only and never imports or runs your code.
 
-**Messages.** Literals, f-strings, `%`, `.format()`, `+`, `msg = ...` before the raise, `+=`, module constants, `detail=`/`message=` keywords, and messages set inside the project's own exception classes (R5). Values become `<value>` (R3). A message whose words are all run-time values, such as `ValueError(str(exc))`, is "dynamic": it is counted and not judged.
+**Messages.** Literals, f-strings, `%`, `.format()`, `+`, `msg = ...` before the raise, `+=`, module constants, and `detail=`/`message=` keywords. Values become `<value>` (R3). When a text only sometimes gets something added, as in `if hint: msg += hint`, the certain part is kept and ends in `<value>`. A message without any known words, such as `ValueError(str(exc))`, is "dynamic": it is counted and not judged (R14).
+
+**Exception classes.** Many projects decide the text inside the class (R5), so its `__init__` and `__str__` are followed the way Python would: parents in Python's order, `super()`, `*args`, `self.args`, attributes, and any `if` whose outcome is certain from the arguments. Names are looked up through the file's imports. A library's class can't be seen into, so its first sentence and HTTP status are a guess, and without arguments its text counts as unknown.
 
 **Conditions.** Enclosing `if`/`elif`/`else`, `while`, `match`, `except`, `for ... else`, and `assert`. If there are none, earlier exits in the function are used: "none of these was true: ...".
 

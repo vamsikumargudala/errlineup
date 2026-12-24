@@ -5,7 +5,7 @@ import signal
 import threading
 
 import pytest
-from helpers import only, sites_in
+from helpers import fits, only, sites_in
 
 from errlineup.analysis import analyse
 from errlineup.cli import main
@@ -161,7 +161,8 @@ def test_cr11_a_nonsense_timeout_is_refused(tmp_path, capsys, seconds):
 
 def test_cr11_an_impossible_path_is_explained(capsys):
     assert main(["scan", "x" * 5000]) == 2
-    assert "File name too long" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "File name too long" in err or "no such file or folder" in err, "Python 3.14 says it differently"
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="needs named pipes")
@@ -216,3 +217,105 @@ def test_cr15_a_plain_exclude_name_matches_at_any_depth(tmp_path):
         (tmp_path / place / "a.py").write_text("raise ValueError('x')\n")
     assert [s.file for s in analyse(tmp_path, exclude=["legacy/"]).result.sites] == ["app/core/a.py"]
     assert len(analyse(tmp_path, exclude=["app/legacy"]).result.sites) == 2
+
+
+# Second round: exception classes, found by raising random and real ones
+
+
+def text_of(tmp_path, source, error):
+    """Like `message_of`, for `raise <error>` after some classes."""
+    program = f"{source}\ndef f(n=5, s='text'):\n    raise {error}\n"
+    predicted = sites_in(tmp_path, main=program)[-1].message
+    space: dict = {}
+    exec(program, space)  # noqa: S102
+    with pytest.raises(Exception) as caught:
+        space["f"]()
+    return predicted, str(caught.value)
+
+
+def test_cr17_several_arguments_are_all_shown(tmp_path):
+    predicted, real = text_of(tmp_path, "", 'ValueError("bad port %s", n)')
+    assert real == "('bad port %s', 5)"
+    assert fits(predicted, real), predicted
+
+
+CHOOSES = """
+class E(Exception):
+    def __init__(self, text=None):
+        if text is None:
+            super().__init__("nothing found")
+        else:
+            super().__init__(text)
+"""
+RETURNS_EARLY = """
+class E(Exception):
+    def __str__(self):
+        if self.args:
+            return "read the manual"
+        return "something failed"
+"""
+
+
+@pytest.mark.parametrize(("source", "error", "text"), [
+    (CHOOSES, "E()", "nothing found"), (RETURNS_EARLY, "E(1)", "read the manual")])
+def test_cr18_an_if_inside_an_exception_class(tmp_path, source, error, text):
+    predicted, real = text_of(tmp_path, source, error)
+    assert real == text
+    assert fits(predicted, real), predicted
+
+
+def test_cr19_setting_args_sets_the_text(tmp_path):
+    source = "class E(Exception):\n    def __init__(self, name):\n        self.args = (f'no {name} left',)"
+    predicted, real = text_of(tmp_path, source, "E('tea')")
+    assert predicted == real == "no tea left"
+
+
+@pytest.mark.parametrize(("parents", "text"), [("Says, ValueError", "the mixin speaks"), ("ValueError, Says", "no tea")])
+def test_cr20_parents_are_searched_in_pythons_order(tmp_path, parents, text):
+    source = f"class Says:\n    def __str__(self):\n        return 'the mixin speaks'\nclass E({parents}): pass"
+    predicted, real = text_of(tmp_path, source, "E('no tea')")
+    assert predicted == real == text
+
+
+def test_cr21_a_class_of_the_same_name_elsewhere_is_not_ours(tmp_path):
+    ours = "class {}(Exception):\n    def __init__(self, *_):\n        super().__init__('from our project')\n"
+    sites = sites_in(tmp_path, errors=ours.format("Timeout") + ours.format("TimeoutError"), main="""
+        from requests import Timeout
+        def a(): raise Timeout("no answer")
+        def b(): raise TimeoutError("too slow")
+    """)
+    assert [s.statement for s in sites] == ["Timeout: no answer", "TimeoutError: too slow"]
+
+
+def test_cr22_an_error_swallowed_through_its_parent_is_not_reported(tmp_path):
+    assert sites_in(tmp_path, main="""
+        class E(ValueError): pass
+        def f():
+            try:
+                raise E("only used to get out of here")
+            except ValueError:
+                return None
+    """) == []
+
+
+def test_cr23_handing_on_all_arguments_does_not_hide_the_text(tmp_path):
+    source = """class E(Exception):
+    def __init__(self, *args, **kwargs):
+        self.response = kwargs.pop("response", None)
+        super().__init__(*args, **kwargs)"""
+    predicted, real = text_of(tmp_path, source, "E('no host supplied', response=None)")
+    assert predicted == real == "no host supplied"
+
+
+def test_cr24_the_label_is_the_name_python_shows(tmp_path):
+    sites = sites_in(tmp_path, errors="class SoldOut(Exception): pass\n", main="""
+        from errors import SoldOut as Problem
+        def a(): raise Problem("no tea")
+        def b(): raise IOError("disk is full")
+    """)
+    assert [s.statement for s in sites] == ["SoldOut: no tea", "OSError: disk is full"]
+
+
+def test_cr25_a_library_error_without_arguments_may_have_its_own_text(tmp_path):
+    source = "from boto3 import NoCredentialsError\ndef f():\n    raise NoCredentialsError()\n"
+    assert only(sites_in(tmp_path, main=source)).dynamic

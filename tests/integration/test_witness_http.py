@@ -18,6 +18,7 @@ def test_ollama_round_trip():
         assert witness.identity == "ollama:tiny:latest@abcdef012345"
         assert [witness.pick(q) for q in questions()] == [q.answer for q in questions()]
         path, _, body = ai.requests[-1]
+        assert [p for p, _, _ in ai.requests].count("/api/tags") == 1, "the model is looked up once"
     assert path == "/api/chat"
     assert body["stream"] is False
     assert body["options"]["temperature"] == 0
@@ -44,6 +45,18 @@ def test_the_api_key_is_never_sent_to_ollama(monkeypatch):
     with FakeAI() as ai:
         OllamaWitness("tiny", ai.url).pick(QUESTION)
         assert "Authorization" not in ai.requests[-1][1]
+
+
+@m("P3.7")
+def test_thinking_is_switched_off_and_another_refusal_is_final():
+    with FakeAI() as ai:
+        OllamaWitness("tiny", ai.url).pick(QUESTION)
+        assert ai.requests[-1][2]["think"] is False
+        ai.trouble = "refuse"
+        before = len(ai.requests)
+        with pytest.raises(WitnessError, match="bad request"):
+            OllamaWitness("tiny", ai.url).pick(QUESTION)
+        assert len(ai.requests) == before + 1
 
 
 @m("P3.7")
