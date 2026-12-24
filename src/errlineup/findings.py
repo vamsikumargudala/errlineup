@@ -66,8 +66,8 @@ def _twins(sites: Sequence[Site]) -> list[Finding]:
     """One fixed text for unrelated checks, where the text doesn't say what was checked.
 
     It stays quiet whenever the message is likely to be good enough. "END cannot be a start node" may come
-    from two checks and still be clear. A text with a run-time value may well differ
-    each time. A sync and an async copy of one check are one check. A bare "404" speaks for itself.
+    from two checks and still be clear. A text with a run-time value may well differ each time. A sync and
+    an async copy of one check are one check. A bare "404" speaks for itself.
     """
     groups: dict[str, list[Site]] = defaultdict(list)
     for s in sites:

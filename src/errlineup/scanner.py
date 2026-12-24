@@ -400,7 +400,7 @@ class _Walker:
             return
         if name and value is not None:
             text = render(value, env)
-            # `metric` stays behind `m`, even after `m = metric.strip()` and `m = ALIASES.get(m, m)`.
+            # `m` still comes from `metric` after `m = metric.strip()` and then `m = ALIASES.get(m, m)`.
             behind = [n for used in text.names if (known := env.get(used.split(".")[0])) for n in known.names]
             env[name] = replace(text, names=tuple(dict.fromkeys([*text.names, *behind]))[:MOST_NAMES])
             return
