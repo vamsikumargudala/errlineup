@@ -52,12 +52,12 @@ How the gate works:
 
 ## Phase 5: end to end
 
-- [ ] P5.1 The built wheel installs into a clean environment with no dependencies and works from the command line
-- [ ] P5.2 Full journey: scan, lineup against an AI server, then read the results in a real browser
-- [ ] P5.3 A person can play a lineup in the browser and see their score next to the model's
-- [ ] P5.4 Fixing the messages turns a failing project into a passing one
-- [ ] P5.5 Hostile text in scanned code stays inert in the browser
-- [ ] P5.6 Works against a real Ollama server running a real model
-- [ ] P5.7 Scans large real libraries without crashing
+- [x] P5.1 The built wheel installs into a clean environment with no dependencies and works from the command line
+- [x] P5.2 Full journey: scan, lineup against an AI server, then read the results in a real browser
+- [x] P5.3 A person can play a lineup in the browser and see their score next to the model's
+- [x] P5.4 Fixing the messages turns a failing project into a passing one
+- [x] P5.5 Hostile text in scanned code stays inert in the browser
+- [x] P5.6 Works against a real Ollama server running a real model
+- [x] P5.7 Scans large real libraries without crashing
 
 After phase 5: code review with a reproducing test for every bug found, then all gates again, then push.

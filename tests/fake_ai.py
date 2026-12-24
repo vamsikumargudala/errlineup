@@ -9,7 +9,10 @@ import time
 from collections.abc import Callable, Iterable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from helpers import WordWitness
+
 from errlineup.controls import questions
+from errlineup.lineup import Question
 
 
 def choose(prompt: str, card: str) -> str | None:
@@ -126,3 +129,17 @@ class FakeAI:
     def __exit__(self, *_: object) -> None:
         self.server.shutdown()
         self.server.server_close()
+
+
+class WordReader(Reader):
+    """Solves the controls, then reads your messages by matching words with the cards.
+
+    Not a good reader, but an honest one: it has no list of answers, so only better messages help it.
+    """
+
+    def __call__(self, prompt: str) -> str:
+        statement = prompt.splitlines()[1]
+        if statement in self.known:
+            return super().__call__(prompt)
+        cards = tuple(text for _, text in re.findall(r"^([A-D])\. (.+)$", prompt, re.M))
+        return WordWitness().pick(Question(statement, cards, "A")) or "A"
