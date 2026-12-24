@@ -432,25 +432,32 @@ class _Walker:
                     return not h.surfaces
         return False
 
-    def message(self, name: str, call: ast.Call | None, env: Env, depth: int = 0) -> Text | None:
+    def message(self, name: str, call: ast.Call | None, env: Env, depth: int = 0,
+                attributes: Env | None = None) -> Text | None:
         """The text this exception will show, or None when it has none."""
-        found = self.class_message(name, call, env, depth)
+        found = self.class_message(name, call, env, depth, attributes or {})
         if found is not None:
             return found if found.text else None
         return _argument_message(call, env, builtin=_builtin_exception(name) is not None) if call else None
 
-    def class_message(self, name: str, call: ast.Call | None, env: Env, depth: int) -> Text | None:
-        """Text set by the project's own exception class. None when the class doesn't set any."""
+    def class_message(self, name: str, call: ast.Call | None, env: Env, depth: int,
+                      attributes: Env) -> Text | None:
+        """Text set by the project's own exception class. None when the class doesn't set any.
+
+        `attributes` holds what subclasses already set, because `self.text` in a parent means theirs.
+        """
         info = self.find_class(name)
         if info is None or depth > 5:
             return None
         parents = [exception_name(b) for b in info.node.bases]
         methods = {n.name: n for n in info.node.body if isinstance(n, ast.FunctionDef)}
-        inner = dict(info.constants)
+        own: Env = {}
         for node in info.node.body:
             attribute, value = _simple_assignment(node)
             if attribute and value is not None:
-                inner[f"self.{attribute}"] = render(value, info.constants)
+                own[f"self.{attribute}"] = render(value, info.constants)
+        attributes = own | attributes
+        inner = info.constants | attributes
         init = methods.get("__init__")
         passed: ast.Call | None = None
         if init:
@@ -465,10 +472,10 @@ class _Walker:
         if passed:
             if not (passed.args or passed.keywords):
                 return Text("", is_str=True)
-            return self.message(parents[0] if parents else "", passed, inner, depth + 1)
+            return self.message(parents[0] if parents else "", passed, inner, depth + 1, attributes)
         if not init:
             for parent in parents:
-                above = self.class_message(parent, call, env, depth + 1)
+                above = self.class_message(parent, call, env, depth + 1, attributes)
                 if above is not None:
                     return above
         if call is None or not (call.args or call.keywords):

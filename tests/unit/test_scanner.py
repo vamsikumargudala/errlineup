@@ -120,6 +120,9 @@ def test_a_constant_assigned_twice_or_changed_with_global_is_not_trusted(tmp_pat
          'E("closed")', "E: shop: closed"),
         ('class B(Exception):\n def __init__(self, *, detail):\n  super().__init__(detail)\nclass E(B):\n'
          ' def __init__(self, n):\n  super().__init__(detail=f"row {n} is bad")', "E(port)", "E: row <value> is bad"),
+        ('class B(Exception):\n fmt = "unspecified"\n def __init__(self, **kw):\n'
+         '  super().__init__(self.fmt.format(**kw))\nclass E(B):\n fmt = "no region {name}"',
+         "E(name=name)", "E: no region <value>"),
         ("class E(Exception):\n pass", "E()", "E"),
     ],
 )

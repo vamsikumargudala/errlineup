@@ -70,9 +70,13 @@ The approved rule was "one statement, two or more different causes". Running it 
 - the checks are near copies, such as a sync and an async version,
 - the text has no words, such as a bare HTTP 404.
 
-That leaves 6 findings in 3,144 error sites. Three clearly need work, for example uvicorn's "Got invalid state transition on lifespan protocol." for three different failures. The other three are arguable. The `# errlineup: ignore` comment and the baseline cover those.
+That leaves 6 findings in 3,136 error sites. Three clearly need work, for example uvicorn's "Got invalid state transition on lifespan protocol." for three different failures. The other three are arguable. The `# errlineup: ignore` comment and the baseline cover those.
 
-The same exercise found two scanner bugs, both fixed with tests: errors built by a helper (`raise self.make_error()`) were called silent, and exceptions that take a code first and a sentence second showed the code.
+The same exercise found three scanner bugs, all fixed with tests:
+
+- Errors built by a helper (`raise self.make_error()`) were called silent.
+- Exceptions that take a code first and a sentence second showed the code.
+- A subclass that overrides its parent's message template showed the parent's text. This one made botocore look terrible (21 extra findings) until it was fixed.
 
 ## Checked and kept
 
